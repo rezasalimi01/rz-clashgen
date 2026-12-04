@@ -14,6 +14,7 @@ import sys
 import json
 import base64
 import argparse
+import ipaddress
 from urllib.parse import urlparse, parse_qs, unquote
 from typing import List, Dict, Any, Optional
 
@@ -1195,6 +1196,95 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
     return f"# Unsupported type: {ptype}"
 
 # --- Clash Meta YAML Generator ---
+def _is_valid_hostname(host: str) -> bool:
+    if not host or len(host) > 253 or '.' not in host:
+        return False
+    labels = host.split('.')
+    for lbl in labels:
+        if not lbl or len(lbl) > 63 or not re.match(r'^[a-zA-Z0-9-]+$', lbl) or lbl.startswith('-') or lbl.endswith('-'):
+            return False
+    tld = labels[-1]
+    return bool(re.match(r'^[a-zA-Z0-9]{2,}$', tld)) and not tld.isdigit()
+
+
+def parse_bypass_entry(raw: str) -> Dict[str, Any]:
+    trimmed = (raw or '').strip()
+    if not trimmed:
+        return {'empty': True}
+    if re.search(r'[\s,]', trimmed):
+        return {'error': 'Enter a single IP, CIDR, domain, or URL'}
+
+    if re.match(r'^https?://', trimmed, re.IGNORECASE):
+        try:
+            u = urlparse(trimmed)
+            host = (u.hostname or '').rstrip('.').lower()
+            try:
+                ipaddress.IPv4Address(host)
+                return {'rule': f'IP-CIDR,{host}/32,DIRECT,no-resolve', 'fake_ip_filter': None}
+            except ValueError:
+                pass
+            if _is_valid_hostname(host):
+                return {'rule': f'DOMAIN-SUFFIX,{host},DIRECT', 'fake_ip_filter': f'+.{host}'}
+            return {'error': 'URL does not contain a valid hostname or IP'}
+        except Exception:
+            return {'error': 'Invalid URL format'}
+
+    if re.match(r'^\d{1,3}(\.\d{1,3}){3}(/\d{1,2})?$', trimmed):
+        try:
+            if '/' in trimmed:
+                net = ipaddress.IPv4Network(trimmed, strict=False)
+                return {'rule': f'IP-CIDR,{trimmed},DIRECT,no-resolve', 'fake_ip_filter': None}
+            ip = ipaddress.IPv4Address(trimmed)
+            return {'rule': f'IP-CIDR,{ip}/32,DIRECT,no-resolve', 'fake_ip_filter': None}
+        except ValueError:
+            return {'error': 'Invalid IPv4 or CIDR'}
+
+    if ':' in trimmed:
+        try:
+            if '/' in trimmed:
+                ipaddress.IPv6Network(trimmed, strict=False)
+                return {'rule': f'IP-CIDR6,{trimmed},DIRECT,no-resolve', 'fake_ip_filter': None}
+            ip = ipaddress.IPv6Address(trimmed)
+            return {'rule': f'IP-CIDR6,{ip}/128,DIRECT,no-resolve', 'fake_ip_filter': None}
+        except ValueError:
+            return {'error': 'Invalid IPv6 or CIDR'}
+
+    if trimmed.startswith('='):
+        host = trimmed[1:].rstrip('.').lower()
+        if not _is_valid_hostname(host):
+            return {'error': 'Invalid domain after "="'}
+        return {'rule': f'DOMAIN,{host},DIRECT', 'fake_ip_filter': host}
+
+    if '*' in trimmed or '?' in trimmed:
+        wc = trimmed.rstrip('.').lower()
+        if '.' not in wc or re.search(r'[^a-z0-9.*?_-]', wc):
+            return {'error': 'Invalid wildcard domain pattern'}
+        return {'rule': f'DOMAIN-WILDCARD,{wc},DIRECT', 'fake_ip_filter': wc}
+
+    clean_host = re.sub(r'^\+\.', '', trimmed).rstrip('.').lower()
+    if _is_valid_hostname(clean_host):
+        return {'rule': f'DOMAIN-SUFFIX,{clean_host},DIRECT', 'fake_ip_filter': f'+.{clean_host}'}
+
+    return {'error': 'Invalid IP, CIDR, domain, or URL'}
+
+
+def collect_custom_bypass(raw_items: Optional[List[str]]) -> Dict[str, List[str]]:
+    rules: List[str] = []
+    fake_ip_filters: List[str] = []
+    seen_rules = set()
+    seen_filters = set()
+    for item in (raw_items or []):
+        res = parse_bypass_entry(item)
+        if res.get('rule') and res['rule'] not in seen_rules:
+            seen_rules.add(res['rule'])
+            rules.append(res['rule'])
+            flt = res.get('fake_ip_filter')
+            if flt and flt not in seen_filters:
+                seen_filters.add(flt)
+                fake_ip_filters.append(flt)
+    return {'rules': rules, 'fake_ip_filters': fake_ip_filters}
+
+
 def generate_clash_yaml(
     raw_proxies: List[Dict[str, Any]],
     enable_iran: bool = True,
@@ -1202,8 +1292,12 @@ def generate_clash_yaml(
     main_dns: str = "https://my.ublockdns.com/b6xylfcw",
     proxy_server_dns: str = "1.1.1.1, 8.8.8.8",
     bootstrap_dns: str = "1.1.1.1, 1.0.0.1",
-    direct_dns: str = "system"
+    direct_dns: str = "system",
+    custom_bypass: Optional[List[str]] = None
 ) -> str:
+    bypass_data = collect_custom_bypass(custom_bypass)
+    custom_bypass_rules = bypass_data['rules']
+    custom_fake_ip_filters = bypass_data['fake_ip_filters']
     name_counts = {}
     proxies = []
 
@@ -1285,7 +1379,7 @@ def generate_clash_yaml(
     - '+.stun.*.*.*'
     - '+.stun.*.*.*.*'
     - '+.stun.*.*.*.*.*'
-    - 'speedtest.net'"""
+    - 'speedtest.net'{chr(10) + chr(10).join([f"    - '{f}'" for f in custom_fake_ip_filters]) if custom_fake_ip_filters else ''}"""
     elif dns_mode == "redir-host-proxy":
         dns_block = f"""dns:
   enable: true
@@ -1345,6 +1439,8 @@ def generate_clash_yaml(
 
     rule_providers_yaml = ""
     rules_yaml = ""
+
+    custom_bypass_block = ("\n" + "\n".join([f"  - {r}" for r in custom_bypass_rules])) if custom_bypass_rules else ""
 
     if enable_iran:
         rule_providers_yaml = """rule-providers:
@@ -1440,7 +1536,7 @@ def generate_clash_yaml(
     path: ./ruleset/irasn.yaml
     interval: 86400"""
 
-        rules_yaml = """rules:
+        rules_yaml = f"""rules:
   - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
   - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
   - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
@@ -1450,7 +1546,7 @@ def generate_clash_yaml(
   - RULE-SET,ads-all,REJECT
   - RULE-SET,malware,REJECT
   - RULE-SET,phishing,REJECT
-  - RULE-SET,cryptominers,REJECT
+  - RULE-SET,cryptominers,REJECT{custom_bypass_block}
   - RULE-SET,apps,DIRECT
   - RULE-SET,ir,DIRECT
   - RULE-SET,arvancloud,DIRECT
@@ -1462,12 +1558,12 @@ def generate_clash_yaml(
   - RULE-SET,irasn,DIRECT
   - MATCH,PROXY"""
     else:
-        rules_yaml = """rules:
+        rules_yaml = f"""rules:
   - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
   - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
   - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
   - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
-  - IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
+  - IP-CIDR,100.64.0.0/10,DIRECT,no-resolve{custom_bypass_block}
   - MATCH,PROXY"""
 
     auto_group_yaml = ""
@@ -1524,6 +1620,7 @@ def main():
     parser.add_argument("--proxy-dns", default="1.1.1.1, 8.8.8.8", help="Proxy server DNS for resolving proxy endpoints")
     parser.add_argument("--bootstrap", default="1.1.1.1, 1.0.0.1", help="Bootstrap DNS servers")
     parser.add_argument("--direct-dns", default="system", help="Direct DNS server for domestic Iranian traffic")
+    parser.add_argument("--bypass", action="append", default=[], help="Custom IP, CIDR, domain, or URL to route DIRECT (repeatable)")
 
     args = parser.parse_args()
 
@@ -1562,7 +1659,8 @@ def main():
         main_dns=args.dns,
         proxy_server_dns=args.proxy_dns,
         bootstrap_dns=args.bootstrap,
-        direct_dns=args.direct_dns
+        direct_dns=args.direct_dns,
+        custom_bypass=args.bypass
     )
 
     with open(args.output, 'w', encoding='utf-8') as f:

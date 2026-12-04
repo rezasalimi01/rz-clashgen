@@ -161,6 +161,20 @@
                         </div>
                     </label>
 
+                    <div class="settings-card" id="custom-bypass-card">
+                        <div class="bypass-card-header">
+                            <div class="settings-group-title" style="margin-bottom: 0;">
+                                <span>Custom Bypass Rules (DIRECT)</span>
+                            </div>
+                            <div class="bypass-header-actions">
+                                <span class="dpi-summary-badge" id="bypassCountBadge">0 active</span>
+                                <button type="button" id="addBypassRowBtn" class="bypass-icon-btn bypass-add-btn" title="Add new IP, Domain, or URL">+</button>
+                            </div>
+                        </div>
+                        <small class="setting-hint" style="display: block; margin-top: 0.35rem; margin-bottom: 0.65rem;">Add IPs, CIDRs, domains, or URLs to route DIRECT (bypass proxy). Invalid lines are ignored safely.</small>
+                        <div id="customBypassList" class="bypass-list"></div>
+                    </div>
+
                     <div class="settings-card">
                         <div class="settings-group-title">
                             <span>DNS & Anti-Leak Settings</span>

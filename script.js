@@ -524,6 +524,124 @@ if (typeof document !== 'undefined') {
             });
         }
 
+        // Custom Bypass Rules (+ / - dynamic rows with live validation & localStorage)
+        const CUSTOM_BYPASS_STORAGE_KEY = 'clashGenCustomBypass';
+        const customBypassListEl = getById('customBypassList');
+        const addBypassRowBtn = getById('addBypassRowBtn');
+        const bypassCountBadge = getById('bypassCountBadge');
+
+        function saveCustomBypassRows() {
+            if (!customBypassListEl) return;
+            try {
+                const values = Array.from(customBypassListEl.querySelectorAll('.bypass-input'))
+                    .map(inp => inp.value);
+                localStorage.setItem(CUSTOM_BYPASS_STORAGE_KEY, JSON.stringify(values));
+            } catch (e) {}
+        }
+
+        function updateBypassSummary() {
+            if (!customBypassListEl || !bypassCountBadge) return;
+            const values = Array.from(customBypassListEl.querySelectorAll('.bypass-input')).map(i => i.value);
+            const { rules } = collectCustomBypass(values);
+            bypassCountBadge.textContent = `${rules.length} active`;
+        }
+
+        function validateBypassRowUI(row) {
+            const input = row.querySelector('.bypass-input');
+            const pill = row.querySelector('.bypass-type-pill');
+            const errEl = row.querySelector('.bypass-error-msg');
+            if (!input || !pill || !errEl) return;
+
+            const parsed = parseBypassEntry(input.value);
+            input.classList.remove('is-valid', 'is-invalid');
+            pill.classList.remove('valid', 'invalid');
+
+            if (parsed.empty) {
+                pill.textContent = 'Empty';
+                errEl.textContent = '';
+                errEl.classList.add('hidden');
+            } else if (parsed.error) {
+                input.classList.add('is-invalid');
+                pill.classList.add('invalid');
+                pill.textContent = 'Invalid';
+                errEl.textContent = parsed.error;
+                errEl.classList.remove('hidden');
+            } else {
+                input.classList.add('is-valid');
+                pill.classList.add('valid');
+                pill.textContent = parsed.badge;
+                errEl.textContent = '';
+                errEl.classList.add('hidden');
+            }
+            updateBypassSummary();
+        }
+
+        function addBypassRow(value = '', shouldFocus = false) {
+            if (!customBypassListEl) return;
+            const row = document.createElement('div');
+            row.className = 'bypass-row';
+            row.innerHTML = `
+                <div class="bypass-row-main">
+                    <input type="text" class="modern-input bypass-input" placeholder="e.g. 1.2.3.4, 10.20.0.0/16, https://site.com, *.domain.ir" autocomplete="off" spellcheck="false" />
+                    <span class="bypass-type-pill">Empty</span>
+                    <button type="button" class="bypass-icon-btn bypass-remove-btn" title="Remove row">−</button>
+                </div>
+                <span class="bypass-error-msg hidden"></span>
+            `;
+
+            const input = row.querySelector('.bypass-input');
+            const removeBtn = row.querySelector('.bypass-remove-btn');
+            input.value = value;
+
+            input.addEventListener('input', () => {
+                validateBypassRowUI(row);
+                saveCustomBypassRows();
+            });
+            input.addEventListener('change', () => {
+                validateBypassRowUI(row);
+                saveCustomBypassRows();
+                if (confInput && confInput.value.trim()) convert();
+            });
+
+            removeBtn.addEventListener('click', () => {
+                const allRows = customBypassListEl.querySelectorAll('.bypass-row');
+                if (allRows.length > 1) {
+                    row.remove();
+                } else {
+                    input.value = '';
+                    validateBypassRowUI(row);
+                }
+                saveCustomBypassRows();
+                updateBypassSummary();
+                if (confInput && confInput.value.trim()) convert();
+            });
+
+            customBypassListEl.appendChild(row);
+            validateBypassRowUI(row);
+            if (shouldFocus) input.focus();
+        }
+
+        if (customBypassListEl) {
+            let restoredRows = [''];
+            try {
+                const savedBypassRaw = localStorage.getItem(CUSTOM_BYPASS_STORAGE_KEY);
+                if (savedBypassRaw) {
+                    const parsedSaved = JSON.parse(savedBypassRaw);
+                    if (Array.isArray(parsedSaved) && parsedSaved.length > 0) {
+                        restoredRows = parsedSaved;
+                    }
+                }
+            } catch (e) {}
+            restoredRows.forEach(val => addBypassRow(val, false));
+
+            if (addBypassRowBtn) {
+                addBypassRowBtn.addEventListener('click', () => {
+                    addBypassRow('', true);
+                    saveCustomBypassRows();
+                });
+            }
+        }
+
         updateDpiSummaryBadge();
         updateFormatVisibility();
     });
@@ -2227,6 +2345,7 @@ function convert() {
 
     // Generate output based on selected format
     if (selectedFormat === 'clash') {
+        const bypassValues = Array.from(document.querySelectorAll('#customBypassList .bypass-input')).map(i => i.value);
         generatedClashYaml = buildClashYaml({
             proxies,
             enableIran,
@@ -2235,7 +2354,8 @@ function convert() {
             mainDns,
             proxyServerDns,
             bootstrapDns,
-            directDns
+            directDns,
+            customBypass: bypassValues
         });
 
         // Tabs: Combined full YAML + individual node snippets
@@ -2459,10 +2579,136 @@ function activateTab(targetIdx) {
     if (btnsArray[targetOrder]) btnsArray[targetOrder].classList.add('active');
 }
 
+// --- Custom Bypass Validation & Normalization ---
+
+function isValidIpv4(ip) {
+    const parts = ip.split('.');
+    if (parts.length !== 4) return false;
+    return parts.every(p => /^\d{1,3}$/.test(p) && Number(p) >= 0 && Number(p) <= 255);
+}
+
+function isValidIpv6(ip) {
+    if (!ip.includes(':') || /[^0-9a-fA-F:]/.test(ip)) return false;
+    const doubleColonCount = (ip.match(/::/g) || []).length;
+    if (doubleColonCount > 1) return false;
+    const groups = ip.split(':').filter(g => g !== '');
+    if (doubleColonCount === 0 && groups.length !== 8) return false;
+    if (doubleColonCount === 1 && groups.length > 7) return false;
+    return groups.every(g => /^[0-9a-fA-F]{1,4}$/.test(g));
+}
+
+function isValidHostname(host) {
+    if (!host || host.length > 253 || !host.includes('.')) return false;
+    const labels = host.split('.');
+    if (labels.some(l => !l || l.length > 63 || !/^[a-z0-9-]+$/i.test(l) || l.startsWith('-') || l.endsWith('-'))) {
+        return false;
+    }
+    const tld = labels[labels.length - 1];
+    return /^[a-z0-9]{2,}$/i.test(tld) && !/^\d+$/.test(tld);
+}
+
+function parseBypassEntry(raw) {
+    const trimmed = (raw || '').trim();
+    if (!trimmed) return { empty: true };
+    if (/[\s,]/.test(trimmed)) {
+        return { error: 'Enter a single IP, CIDR, domain, or URL per box (no spaces/commas)' };
+    }
+
+    // 1. Full URL (http:// or https://) -> extract hostname
+    if (/^https?:\/\//i.test(trimmed)) {
+        try {
+            const u = new URL(trimmed);
+            const host = u.hostname.replace(/\.$/, '').toLowerCase();
+            if (isValidIpv4(host)) {
+                return { rule: `IP-CIDR,${host}/32,DIRECT,no-resolve`, badge: 'IPv4', fakeIpFilter: null };
+            }
+            if (isValidHostname(host)) {
+                return { rule: `DOMAIN-SUFFIX,${host},DIRECT`, badge: 'URL→Domain', fakeIpFilter: `+.${host}` };
+            }
+            return { error: 'URL does not contain a valid hostname or IP' };
+        } catch (e) {
+            return { error: 'Invalid URL format' };
+        }
+    }
+
+    // 2. IPv4 or IPv4 CIDR
+    if (/^\d{1,3}(\.\d{1,3}){3}(\/\d{1,2})?$/.test(trimmed)) {
+        const [ip, maskStr] = trimmed.split('/');
+        if (!isValidIpv4(ip)) return { error: 'Invalid IPv4 address (octets must be 0-255)' };
+        if (maskStr !== undefined) {
+            const mask = Number(maskStr);
+            if (!Number.isInteger(mask) || mask < 0 || mask > 32) {
+                return { error: 'Invalid IPv4 CIDR mask (must be 0-32)' };
+            }
+            return { rule: `IP-CIDR,${ip}/${mask},DIRECT,no-resolve`, badge: 'CIDR', fakeIpFilter: null };
+        }
+        return { rule: `IP-CIDR,${ip}/32,DIRECT,no-resolve`, badge: 'IPv4', fakeIpFilter: null };
+    }
+
+    // 3. IPv6 or IPv6 CIDR
+    if (trimmed.includes(':')) {
+        const [ip, maskStr] = trimmed.split('/');
+        if (!isValidIpv6(ip)) return { error: 'Invalid IPv6 address' };
+        if (maskStr !== undefined) {
+            if (!/^\d{1,3}$/.test(maskStr) || Number(maskStr) < 0 || Number(maskStr) > 128) {
+                return { error: 'Invalid IPv6 CIDR mask (must be 0-128)' };
+            }
+            return { rule: `IP-CIDR6,${ip}/${maskStr},DIRECT,no-resolve`, badge: 'IPv6', fakeIpFilter: null };
+        }
+        return { rule: `IP-CIDR6,${ip}/128,DIRECT,no-resolve`, badge: 'IPv6', fakeIpFilter: null };
+    }
+
+    // 4. Exact Domain (=example.com)
+    if (trimmed.startsWith('=')) {
+        const host = trimmed.slice(1).replace(/\.$/, '').toLowerCase();
+        if (!isValidHostname(host)) return { error: 'Invalid domain after "="' };
+        return { rule: `DOMAIN,${host},DIRECT`, badge: 'Exact', fakeIpFilter: host };
+    }
+
+    // 5. Wildcard Domain (*.example.com or ?.example.com)
+    if (trimmed.includes('*') || trimmed.includes('?')) {
+        const wc = trimmed.replace(/\.$/, '').toLowerCase();
+        if (!wc.includes('.') || /[^a-z0-9.*?_-]/.test(wc)) {
+            return { error: 'Invalid wildcard domain pattern' };
+        }
+        return { rule: `DOMAIN-WILDCARD,${wc},DIRECT`, badge: 'Wildcard', fakeIpFilter: wc };
+    }
+
+    // 6. Standard Domain / Suffix (example.com or +.example.com)
+    const cleanHost = trimmed.replace(/^\+\./, '').replace(/\.$/, '').toLowerCase();
+    if (isValidHostname(cleanHost)) {
+        return { rule: `DOMAIN-SUFFIX,${cleanHost},DIRECT`, badge: 'Domain', fakeIpFilter: `+.${cleanHost}` };
+    }
+
+    return { error: 'Invalid IP, CIDR, domain, or URL' };
+}
+
+function collectCustomBypass(rawItems) {
+    const rules = [];
+    const fakeIpFilters = [];
+    const seenRules = new Set();
+    const seenFilters = new Set();
+    if (!Array.isArray(rawItems)) return { rules, fakeIpFilters };
+
+    for (const item of rawItems) {
+        const res = parseBypassEntry(item);
+        if (res && res.rule && !seenRules.has(res.rule)) {
+            seenRules.add(res.rule);
+            rules.push(res.rule);
+            if (res.fakeIpFilter && !seenFilters.has(res.fakeIpFilter)) {
+                seenFilters.add(res.fakeIpFilter);
+                fakeIpFilters.push(res.fakeIpFilter);
+            }
+        }
+    }
+    return { rules, fakeIpFilters };
+}
+
 // --- Format Builders ---
 
-function buildClashYaml({ proxies, enableIran, enableAuto, dnsMode, mainDns, proxyServerDns, bootstrapDns, directDns }) {
+function buildClashYaml({ proxies, enableIran, enableAuto, dnsMode, mainDns, proxyServerDns, bootstrapDns, directDns, customBypass }) {
     const mode = dnsMode || 'redir-host-proxy';
+    const { rules: customBypassRules, fakeIpFilters: customFakeIpFilters } = collectCustomBypass(customBypass);
 
     // Proxy Server DNS (for resolving proxy server hostnames)
     const proxyServerList = (proxyServerDns || '1.1.1.1, 8.8.8.8')
@@ -2641,6 +2887,10 @@ ${proxyListNames}`;
     path: ./ruleset/irasn.yaml
     interval: 86400`;
 
+        const customBypassBlock = customBypassRules.length
+            ? '\n' + customBypassRules.map(r => `  - ${r}`).join('\n')
+            : '';
+
         rulesYaml = `rules:
   - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
   - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
@@ -2651,7 +2901,7 @@ ${proxyListNames}`;
   - RULE-SET,ads-all,REJECT
   - RULE-SET,malware,REJECT
   - RULE-SET,phishing,REJECT
-  - RULE-SET,cryptominers,REJECT
+  - RULE-SET,cryptominers,REJECT${customBypassBlock}
   - RULE-SET,apps,DIRECT
   - RULE-SET,ir,DIRECT
   - RULE-SET,arvancloud,DIRECT
@@ -2663,12 +2913,16 @@ ${proxyListNames}`;
   - RULE-SET,irasn,DIRECT
   - MATCH,PROXY`;
     } else {
+        const customBypassBlock = customBypassRules.length
+            ? '\n' + customBypassRules.map(r => `  - ${r}`).join('\n')
+            : '';
+
         rulesYaml = `rules:
   - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
   - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
   - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
   - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
-  - IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
+  - IP-CIDR,100.64.0.0/10,DIRECT,no-resolve${customBypassBlock}
   - MATCH,PROXY`;
     }
 
@@ -2717,7 +2971,7 @@ ${directDnsFormatted}
     - '+.stun.*.*.*'
     - '+.stun.*.*.*.*'
     - '+.stun.*.*.*.*.*'
-    - 'speedtest.net'`;
+    - 'speedtest.net'${customFakeIpFilters.length ? '\n' + customFakeIpFilters.map(f => `    - '${f}'`).join('\n') : ''}`;
     } else if (mode === 'redir-host-proxy') {
         dnsBlock = `dns:
   enable: true
@@ -3032,6 +3286,8 @@ if (typeof module !== 'undefined' && module.exports) {
         detectCountryAndName,
         buildClashYaml,
         buildSingleAwgConf,
+        parseBypassEntry,
+        collectCustomBypass,
         DEFAULT_I1,
         SAMPLE_UNIVERSAL_CONFIG
     };

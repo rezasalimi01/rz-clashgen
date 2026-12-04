@@ -2160,3 +2160,109 @@ input[type="radio"]:checked + .radio-fakeradio::after {
 label:has(.format-disabled) {
     cursor: not-allowed;
 }
+
+/* --- Custom Bypass Rules List (+ / - Dynamic Rows) --- */
+.bypass-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+}
+
+.bypass-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.bypass-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.bypass-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.bypass-row-main {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.bypass-input {
+    flex: 1;
+    min-width: 0;
+}
+
+.bypass-input.is-invalid {
+    border-color: var(--danger) !important;
+    box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.16);
+}
+
+.bypass-input.is-valid {
+    border-color: rgba(83, 234, 253, 0.45);
+}
+
+.bypass-type-pill {
+    font-size: 0.68rem;
+    font-weight: 600;
+    padding: 0.2rem 0.45rem;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text-secondary);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.bypass-type-pill.valid {
+    color: var(--primary);
+    border-color: rgba(83, 234, 253, 0.35);
+    background: rgba(83, 234, 253, 0.08);
+}
+
+.bypass-type-pill.invalid {
+    color: var(--danger);
+    border-color: rgba(248, 113, 113, 0.4);
+    background: rgba(248, 113, 113, 0.1);
+}
+
+.bypass-icon-btn {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 1.05rem;
+    font-weight: 700;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: all 0.2s ease;
+}
+
+.bypass-add-btn:hover {
+    border-color: var(--primary);
+    color: var(--primary);
+    background: rgba(83, 234, 253, 0.12);
+}
+
+.bypass-remove-btn:hover {
+    border-color: var(--danger);
+    color: var(--danger);
+    background: rgba(248, 113, 113, 0.12);
+}
+
+.bypass-error-msg {
+    font-size: 0.72rem;
+    color: var(--danger);
+    padding-left: 0.2rem;
+}
