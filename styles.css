@@ -2064,3 +2064,99 @@ input[type="radio"]:checked + .radio-fakeradio::after {
         gap: 0.5rem !important;
     }
 }
+
+/* --- Collapsible DPI Circumvention Accordion --- */
+.dpi-accordion {
+    margin-top: 1.25rem;
+}
+
+.dpi-accordion-header {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    color: var(--text);
+    cursor: pointer;
+    font-family: inherit;
+    transition: border-color 0.25s ease, background 0.25s ease, box-shadow 0.25s ease;
+}
+
+.dpi-accordion-header:hover {
+    border-color: var(--primary);
+    background: var(--surface-3);
+    box-shadow: 0 2px 10px rgba(83, 234, 253, 0.12);
+}
+
+.dpi-accordion.open .dpi-accordion-header {
+    border-color: var(--border-strong);
+    border-bottom-left-radius: 6px;
+    border-bottom-right-radius: 6px;
+}
+
+.dpi-accordion-title-group {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.75rem;
+    text-align: left;
+}
+
+.dpi-summary-badge {
+    font-size: 0.72rem;
+    font-weight: 500;
+    color: var(--primary);
+    background: rgba(83, 234, 253, 0.1);
+    border: 1px solid rgba(83, 234, 253, 0.25);
+    padding: 0.18rem 0.55rem;
+    border-radius: 999px;
+    letter-spacing: 0.02em;
+}
+
+[data-theme="light"] .dpi-summary-badge {
+    background: rgba(8, 145, 178, 0.1);
+    border-color: rgba(8, 145, 178, 0.25);
+}
+
+.dpi-accordion-chevron {
+    flex-shrink: 0;
+    color: var(--text-secondary);
+    transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), color 0.25s ease;
+}
+
+.dpi-accordion.open .dpi-accordion-chevron {
+    transform: rotate(180deg);
+    color: var(--primary);
+}
+
+.dpi-accordion-body {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition: grid-template-rows 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.28s ease;
+}
+
+.dpi-accordion.open .dpi-accordion-body {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    margin-top: 0.65rem;
+}
+
+.dpi-accordion-inner {
+    overflow: hidden;
+}
+
+.modern-radio.format-disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+    pointer-events: none;
+    filter: grayscale(0.5);
+}
+
+label:has(.format-disabled) {
+    cursor: not-allowed;
+}

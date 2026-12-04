@@ -216,10 +216,49 @@
                 </div>
             </div>
 
-            <!-- Advanced & DPI Circumvention Settings -->
-            <div class="section-title">DPI Circumvention Settings</div>
+            <!-- WireGuard / AmneziaWG / Wiresock IPv4 DNS Settings -->
+            <div id="wg-dns-settings" style="display: none;">
+                <div class="section-title">WireGuard / AmneziaWG DNS</div>
+                <div class="musor1">
+                    <div class="settings-card">
+                        <div class="settings-group-title">
+                            <span>IPv4 DNS (0.0.0.0 Format)</span>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="wgDnsPreset">IPv4 DNS Preset:</label>
+                            <select id="wgDnsPreset" class="modern-select full-width">
+                                <option value="original" selected>Keep Original Config DNS (Fallback: 1.1.1.1, 1.0.0.1)</option>
+                                <option value="controld">Control D IPv4 (76.76.2.2, 76.76.10.2)</option>
+                                <option value="cloudflare">Cloudflare IPv4 (1.1.1.1, 1.0.0.1)</option>
+                                <option value="quad9">Quad9 IPv4 (9.9.9.9, 149.112.112.112)</option>
+                                <option value="google">Google IPv4 (8.8.8.8, 8.8.4.4)</option>
+                                <option value="custom">Custom IPv4 Addresses</option>
+                            </select>
+                        </div>
+                        <div class="form-group" id="wgDnsCustomGroup">
+                            <label class="form-label" for="wgDnsInput">IPv4 DNS Servers:</label>
+                            <input type="text" id="wgDnsInput" class="modern-input full-width" value="1.1.1.1, 1.0.0.1" placeholder="1.1.1.1, 1.0.0.1" autocomplete="off" spellcheck="false" />
+                            <small class="setting-hint">AmneziaWG, WG Tunnel &amp; Wiresock only accept IPv4 addresses (e.g. 1.1.1.1, 1.0.0.1)</small>
+                        </div>
+                    </div>
+                </div>
+            </div>
 
-            <div class="musor1">
+            <!-- Advanced & DPI Circumvention Settings (Collapsible Accordion) -->
+            <div class="dpi-accordion" id="dpiAccordion">
+                <button type="button" class="dpi-accordion-header" id="dpiAccordionHeader" aria-expanded="false" aria-controls="dpiAccordionBody">
+                    <span class="dpi-accordion-title-group">
+                        <span class="section-title" style="margin: 0;">DPI Circumvention Settings</span>
+                        <span class="dpi-summary-badge" id="dpiSummaryBadge">Light • I1 On • MTU 1420</span>
+                    </span>
+                    <svg class="dpi-accordion-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="6 9 12 15 18 9"></polyline>
+                    </svg>
+                </button>
+
+                <div class="dpi-accordion-body" id="dpiAccordionBody">
+                    <div class="dpi-accordion-inner">
+                        <div class="musor1">
                 <div class="settings-card">
                     <div class="settings-group-title">Junk Packet Settings</div>
 
@@ -302,6 +341,9 @@
                         <input type="number" id="customMTU" class="param-input" maxlength="4" placeholder="1420" value="1420" />
                     </div>
                     <small class="setting-hint">Default: 1420. Recommended range for VPN: 1280-1420</small>
+                </div>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>

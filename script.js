@@ -171,7 +171,7 @@ let generatedOutputConfigs = [];
 
 // Helper
 function getById(id) {
-    return document.getElementById(id);
+    return typeof document !== 'undefined' ? document.getElementById(id) : null;
 }
 
 // --- DOM Initialization ---
@@ -269,7 +269,23 @@ if (typeof document !== 'undefined') {
                 generatedClashYaml = '';
                 getById('configTabsContainer').classList.add('hidden');
                 getById('yamlOutput').classList.add('hidden');
+                syncDpiVisibilityWithInput();
                 showNotification('Cleared all input and output', 'info');
+            });
+        }
+
+        if (confInput) {
+            confInput.addEventListener('input', () => {
+                syncDpiVisibilityWithInput();
+            });
+        }
+
+        // DPI Accordion manual toggle
+        const dpiHeader = getById('dpiAccordionHeader');
+        if (dpiHeader) {
+            dpiHeader.addEventListener('click', () => {
+                const acc = getById('dpiAccordion');
+                if (acc) setDpiAccordionOpen(!acc.classList.contains('open'));
             });
         }
 
@@ -291,6 +307,7 @@ if (typeof document !== 'undefined') {
                 if (customInputs) {
                     customInputs.classList.toggle('hidden', !isCustom);
                 }
+                updateDpiSummaryBadge();
             });
         });
 
@@ -300,7 +317,13 @@ if (typeof document !== 'undefined') {
             amnezia15Toggle.addEventListener('change', (e) => {
                 const inputs = getById('amnezia15-inputs');
                 if (inputs) inputs.classList.toggle('hidden', !e.target.checked);
+                updateDpiSummaryBadge();
             });
+        }
+
+        const customMtuInput = getById('customMTU');
+        if (customMtuInput) {
+            customMtuInput.addEventListener('change', updateDpiSummaryBadge);
         }
 
         // Reset I1 button
@@ -448,6 +471,60 @@ if (typeof document !== 'undefined') {
             }
         });
 
+        // WireGuard / AmneziaWG / Wiresock IPv4 DNS Persistence & Presets
+        const WG_DNS_STORAGE_KEY = 'clashGenWgDnsSettings';
+        const wgDnsPreset = getById('wgDnsPreset');
+        const wgDnsInput = getById('wgDnsInput');
+        const wgDnsCustomGroup = getById('wgDnsCustomGroup');
+
+        function saveWgDnsSettings() {
+            try {
+                localStorage.setItem(WG_DNS_STORAGE_KEY, JSON.stringify({
+                    preset: wgDnsPreset?.value || 'original',
+                    dns: wgDnsInput?.value || '1.1.1.1, 1.0.0.1'
+                }));
+            } catch (e) {}
+        }
+
+        function syncWgDnsInputVisibility() {
+            if (!wgDnsCustomGroup || !wgDnsPreset) return;
+            wgDnsCustomGroup.style.display = wgDnsPreset.value === 'original' ? 'none' : 'block';
+        }
+
+        try {
+            const savedWgDnsRaw = localStorage.getItem(WG_DNS_STORAGE_KEY);
+            if (savedWgDnsRaw) {
+                const savedWgDns = JSON.parse(savedWgDnsRaw);
+                if (savedWgDns.preset && wgDnsPreset) wgDnsPreset.value = savedWgDns.preset;
+                if (savedWgDns.dns && wgDnsInput) wgDnsInput.value = savedWgDns.dns;
+            }
+        } catch (e) {}
+        syncWgDnsInputVisibility();
+
+        if (wgDnsPreset && wgDnsInput) {
+            wgDnsPreset.addEventListener('change', () => {
+                const val = wgDnsPreset.value;
+                if (val === 'controld') wgDnsInput.value = '76.76.2.2, 76.76.10.2';
+                else if (val === 'cloudflare') wgDnsInput.value = '1.1.1.1, 1.0.0.1';
+                else if (val === 'quad9') wgDnsInput.value = '9.9.9.9, 149.112.112.112';
+                else if (val === 'google') wgDnsInput.value = '8.8.8.8, 8.8.4.4';
+                syncWgDnsInputVisibility();
+                saveWgDnsSettings();
+                if (confInput && confInput.value.trim()) convert();
+            });
+            wgDnsInput.addEventListener('change', () => {
+                const validIps = parseWgIpv4List(wgDnsInput.value);
+                if (!validIps) {
+                    showNotification('Please enter valid IPv4 DNS addresses (e.g. 1.1.1.1, 1.0.0.1)', 'error');
+                    return;
+                }
+                wgDnsInput.value = validIps;
+                saveWgDnsSettings();
+                if (confInput && confInput.value.trim()) convert();
+            });
+        }
+
+        updateDpiSummaryBadge();
         updateFormatVisibility();
     });
 }
@@ -460,12 +537,66 @@ function setTheme(theme) {
     localStorage.setItem('theme', theme);
 }
 
+function setDpiAccordionOpen(isOpen) {
+    const acc = getById('dpiAccordion');
+    const header = getById('dpiAccordionHeader');
+    if (!acc || !header) return;
+    acc.classList.toggle('open', Boolean(isOpen));
+    header.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+}
+
+function updateDpiSummaryBadge() {
+    const badge = getById('dpiSummaryBadge');
+    if (!badge) return;
+    const junkMode = getById('junk3')?.checked ? 'Custom' : (getById('junk2')?.checked ? 'Heavy' : 'Light');
+    const i1State = getById('enableAmnezia15')?.checked ? 'I1 On' : 'I1 Off';
+    const mtuVal = parseInt(getById('customMTU')?.value) || 1420;
+    badge.textContent = `${junkMode} • ${i1State} • MTU ${mtuVal}`;
+}
+
+function syncDpiVisibilityWithInput() {
+    const raw = (getById('confInput')?.value || '').trim();
+    const hasWireGuard = /\[interface\]/i.test(raw);
+    const disableWgFormats = Boolean(raw) && !hasWireGuard;
+
+    ['awg', 'wiresocket'].forEach(id => {
+        const radio = getById(id);
+        if (!radio) return;
+        radio.disabled = disableWgFormats;
+        const card = radio.closest('.modern-radio');
+        const label = radio.closest('label');
+        if (card) card.classList.toggle('format-disabled', disableWgFormats);
+        if (label) {
+            label.title = disableWgFormats
+                ? 'Only available when WireGuard / AmneziaWG configs are present'
+                : '';
+        }
+    });
+
+    if (disableWgFormats && (getById('awg')?.checked || getById('wiresocket')?.checked)) {
+        const clashRadio = getById('clash');
+        if (clashRadio) clashRadio.checked = true;
+        const clashSettings = getById('clash-specific-settings');
+        const wgDnsSettings = getById('wg-dns-settings');
+        if (clashSettings) clashSettings.style.display = 'block';
+        if (wgDnsSettings) wgDnsSettings.style.display = 'none';
+    }
+
+    const isClash = getById('clash')?.checked ?? true;
+    setDpiAccordionOpen(!isClash || hasWireGuard);
+}
+
 function updateFormatVisibility() {
-    const isClash = getById('clash')?.checked;
+    const isClash = getById('clash')?.checked ?? true;
     const clashSettings = getById('clash-specific-settings');
+    const wgDnsSettings = getById('wg-dns-settings');
     if (clashSettings) {
         clashSettings.style.display = isClash ? 'block' : 'none';
     }
+    if (wgDnsSettings) {
+        wgDnsSettings.style.display = isClash ? 'none' : 'block';
+    }
+    syncDpiVisibilityWithInput();
 }
 
 // --- Confirmation Modal for Appending vs Replacing Configurations ---
@@ -2043,10 +2174,12 @@ function getAmneziaOptions(cfg) {
 function convert() {
     const rawText = getById('confInput')?.value.trim();
     if (!rawText) {
+        syncDpiVisibilityWithInput();
         showNotification('Please enter or upload configuration(s) or proxy links', 'error');
         return;
     }
 
+    syncDpiVisibilityWithInput();
     const rawProxies = parseUniversalConfigs(rawText);
     if (!rawProxies.length) {
         showNotification('No valid configurations found (WireGuard, OpenVPN, or V2Ray links)', 'error');
@@ -2123,8 +2256,9 @@ function convert() {
     } else if (selectedFormat === 'wiresocket') {
         const wgProxies = proxies.filter(p => p.type === 'wireguard');
         if (wgProxies.length === 0) {
-            showNotification('WireSock format requires WireGuard configs. Showing Clash Meta YAML instead.', 'warning');
+            showNotification('WireSock format only supports WireGuard/AmneziaWG configs. Switched to Clash (Mihomo Core).', 'warning');
             getById('clash').checked = true;
+            updateFormatVisibility();
             convert();
             return;
         }
@@ -2150,8 +2284,9 @@ function convert() {
         // AmneziaWG / WG Tunnel
         const wgProxies = proxies.filter(p => p.type === 'wireguard');
         if (wgProxies.length === 0) {
-            showNotification('AmneziaWG format requires WireGuard configs. Showing Clash Meta YAML instead.', 'warning');
+            showNotification('AmneziaWG format only supports WireGuard/AmneziaWG configs. Switched to Clash (Mihomo Core).', 'warning');
             getById('clash').checked = true;
+            updateFormatVisibility();
             convert();
             return;
         }
@@ -2690,16 +2825,34 @@ const AWG_PARAM_DISPLAY = {
     i5: 'I5'
 };
 
+function parseWgIpv4List(raw) {
+    if (!raw) return '';
+    const ipv4Re = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+    const valid = raw.split(/[,\s]+/).map(s => s.trim()).filter(s => ipv4Re.test(s));
+    return valid.join(', ');
+}
+
+function resolveWgIpv4Dns(proxy) {
+    const preset = getById('wgDnsPreset')?.value || 'original';
+    const customInput = getById('wgDnsInput')?.value || '';
+    if (preset !== 'original') {
+        const parsed = parseWgIpv4List(customInput);
+        if (parsed) return parsed;
+    }
+    if (proxy.originalCfg && proxy.originalCfg.interface && proxy.originalCfg.interface.dns) {
+        const origParsed = parseWgIpv4List(proxy.originalCfg.interface.dns);
+        if (origParsed) return origParsed;
+        return proxy.originalCfg.interface.dns;
+    }
+    return '1.1.1.1, 1.0.0.1';
+}
+
 function buildSingleAwgConf(proxy) {
     let conf = `# ${proxy.name}\n`;
     conf += `[Interface]\n`;
     conf += `PrivateKey = ${proxy.privateKey}\n`;
     conf += `Address = ${proxy.ip}/32\n`;
-    if (proxy.originalCfg && proxy.originalCfg.interface && proxy.originalCfg.interface.dns) {
-        conf += `DNS = ${proxy.originalCfg.interface.dns}\n`;
-    } else {
-        conf += `DNS = 1.1.1.1, 1.0.0.1\n`;
-    }
+    conf += `DNS = ${resolveWgIpv4Dns(proxy)}\n`;
     conf += `MTU = ${proxy.mtu}\n`;
 
     if (proxy.amneziaOptions) {
@@ -2723,7 +2876,7 @@ function buildSingleWiresockConf(proxy) {
     conf += `[Interface]\n`;
     conf += `PrivateKey = ${proxy.privateKey}\n`;
     conf += `Address = ${proxy.ip}/32\n`;
-    conf += `DNS = 1.1.1.1, 1.0.0.1\n`;
+    conf += `DNS = ${resolveWgIpv4Dns(proxy)}\n`;
     conf += `MTU = ${proxy.mtu}\n`;
     conf += `Jc = 3\nJmin = 1\nJmax = 3\n`;
 
