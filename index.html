@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Universal Proxy Converter | Clash Meta (Mihomo Core)</title>
+    <meta name="description" content="Convert WireGuard, AmneziaWG, OpenVPN, and V2Ray links (VLESS, VMess, Trojan, Shadowsocks, Hysteria2) to Clash Meta (Mihomo) with DPI circumvention.">
+    <link rel="icon" href="assets/wg.svg" type="image/svg+xml">
+    
+    <!-- Fonts matching fevid_ref -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Josefin+Sans:ital,wght@0,100..700;1,100..700&family=Lalezar&family=Noto+Sans+TC:wght@100..900&display=swap" rel="stylesheet">
+    
+    <!-- Offline JSZip library -->
+    <script src="assets/jszip.min.js"></script>
+    <link rel="stylesheet" href="styles.css">
+    <script defer src="script.js"></script>
+</head>
+<body class="lang-en" data-theme="dark">
+  <div class="wrapper">
+    <!-- Header -->
+    <div class="header">
+        <div class="logo-container">
+            <img id="logo" src="assets/wg.svg" alt="WireGuard Logo" />
+        </div>
+
+        <h1 class="main-title">Universal Proxy Converter</h1>
+        <p class="subtitle">Convert WireGuard, AmneziaWG, OpenVPN (.ovpn) & V2Ray (VLESS, VMess, Trojan, SS, Hy2) to Clash (Mihomo Core)</p>
+
+        <button type="button" id="themeToggleBtn" class="theme-toggle-btn" aria-label="Toggle theme" title="Toggle dark/light theme">
+            <span class="theme-icon-dark">🌙</span>
+            <span class="theme-icon-light">☀️</span>
+        </button>
+    </div>
+
+    <!-- 2-Column Main Layout -->
+    <div class="container-columns">
+        <!-- Left Container: Configuration & Converted Tabs -->
+        <div class="container">
+            <div class="section-title">Configuration</div>
+
+            <label for="wgFiles" class="custom-file-upload" id="fileUploadLabel">
+                <span class="upload-icon">
+                    <img src="assets/wg.svg" alt="Upload">
+                </span>
+                <span class="upload-text" id="uploadText">Select files or drop .conf / .ovpn / .zip here</span>
+            </label>
+            <input type="file" id="wgFiles" accept=".conf,.ovpn,.txt,.zip" multiple class="hidden-input">
+
+            <textarea id="confInput" class="textarea1" placeholder="Paste WireGuard (.conf), OpenVPN (.ovpn), or V2Ray links (vless://, vmess://, trojan://, ss://, hy2://)..." spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+
+            <div id="validationPanel" class="validation-panel hidden"></div>
+
+            <div class="action-btns">
+                <button type="button" id="convertBtn" class="convert-btn">
+                    <span>⚡ Convert</span>
+                </button>
+                <button type="button" id="loadSampleBtn" class="convert-btn modern-secondary-btn" title="Load multi-protocol sample (WireGuard, OpenVPN, VLESS, VMess, Trojan, SS, Hy2)">
+                    <span>Load Sample</span>
+                </button>
+                <button type="button" id="clearBtn" class="convert-btn">
+                    <span>Clear</span>
+                </button>
+            </div>
+
+            <!-- Dynamic Result Tabs -->
+            <div id="configTabsContainer" class="config-tabs-container hidden">
+                <div class="config-tabs-header" id="configTabsHeader"></div>
+                <div class="config-tabs-body" id="configTabsBody"></div>
+                
+                <div class="config-tabs-actions-header">
+                    <span>Bulk Actions</span>
+                    <div></div>
+                </div>
+                <div class="config-tabs-actions">
+                    <button class="download-btn" id="downloadZipBtn" style="display:none;">
+                        <span>📦 Download ZIP</span>
+                    </button>
+                    <button class="download-btn" id="downloadBtn" style="display:none;">
+                        <span id="downloadBtnText">💾 Download YAML</span>
+                    </button>
+                    <button class="download-btn" id="copyBtn" style="display:none;">
+                        <span>📋 Copy All</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Fallback Output -->
+            <textarea id="yamlOutput" class="textarea1 hidden" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                      placeholder="The converted configuration will appear here..."></textarea>
+            
+            <div class="button-container" id="legacyBtnContainer" style="display:none;">
+                <button class="download-btn hidden" id="downloadBtnLegacy">
+                    <span>Download</span>
+                </button>
+                <button class="download-btn hidden" id="copyBtnLegacy">
+                    <span>Copy</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Right Container: Output Format & Advanced Settings -->
+        <div class="container2">
+            <!-- Output Format -->
+            <div class="section-title">Output Format</div>
+
+            <div class="format-options">
+                <label>
+                  <div class="checkbox modern-radio">
+                    <input type="radio" id="clash" name="option" value="clash" class="radio" checked/>
+                    <span class="radio-fakeradio"></span>
+                    <div class="option-content">
+                        <img src="assets/Clash.webp" alt="Clash Icon" class="format-icon">
+                        <span class="option-label">Clash (Mihomo Core)</span>
+                    </div>
+                  </div>
+                </label>
+
+                <label>
+                  <div class="checkbox modern-radio">
+                    <input type="radio" id="awg" name="option" value="awg" class="radio"/>
+                    <span class="radio-fakeradio"></span>
+                    <div class="option-content">
+                        <img src="assets/AWG.webp" alt="AmneziaWG Icon" class="format-icon">
+                        <img src="assets/WGtunnel.webp" alt="WG Tunnel Icon" class="format-icon">
+                        <span class="option-label">AmneziaWG / WG Tunnel</span>
+                    </div>
+                  </div>
+                </label>
+
+                <label>
+                  <div class="checkbox modern-radio">
+                    <input type="radio" id="wiresocket" name="option" value="wiresocket" class="radio"/>
+                    <span class="radio-fakeradio"></span>
+                    <div class="option-content">
+                        <img src="assets/Wiresock.webp" alt="Wiresock Icon" class="format-icon">
+                        <span class="option-label">Wiresock</span>
+                    </div>
+                  </div>
+                </label>
+            </div>
+
+            <!-- Clash & Security Routing Settings -->
+            <div id="clash-specific-settings">
+                <div class="section-title">Clash & Routing Settings</div>
+                <div class="musor1">
+                    <label class="modern-checkbox">
+                        <div class="checkbox">
+                            <input type="checkbox" id="enableIranBypass" checked class="hidden"/>
+                            <span class="checkmark"></span>
+                            <span class="option-label">Route Iran Traffic DIRECT & Block Ads (Chocolate4U)</span>
+                        </div>
+                    </label>
+
+                    <label class="modern-checkbox">
+                        <div class="checkbox">
+                            <input type="checkbox" id="enableAutoGroup" checked class="hidden"/>
+                            <span class="checkmark"></span>
+                            <span class="option-label">Include AUTO Group (Lowest Latency URL-Test)</span>
+                        </div>
+                    </label>
+
+                    <div class="settings-card">
+                        <div class="settings-group-title">
+                            <span>DNS & Anti-Leak Settings</span>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label class="form-label" for="dnsMode">DNS Resolution Mode:</label>
+                            <select id="dnsMode" class="modern-select full-width">
+                                <option value="fake-ip">Fake-IP (Zero DNS Leak, Remote Server DNS)</option>
+                                <option value="redir-host-proxy" selected>Redir-Host via Proxy Tunnel (#PROXY / respect-rules)</option>
+                                <option value="redir-host-direct">Redir-Host Direct (Local Encrypted DoH)</option>
+                            </select>
+                            <small class="setting-hint" id="dnsModeHint">All international DNS queries are routed encrypted through the PROXY tunnel with #PROXY tag.</small>
+                        </div>
+
+                        <div class="form-group">
+                            <label class="form-label" for="dnsProvider">DNS Provider & Protocol:</label>
+                            <select id="dnsProvider" class="modern-select full-width">
+                                <option value="nextdns" selected>NextDNS Profile (DoH with Ad/Tracker Blocking)</option>
+                                <option value="controld-hagezi">Control D + Hagezi Ultimate (DoH Ad/Tracker Blocking)</option>
+                                <option value="cloudflare-doh">Cloudflare DoH (https://1.1.1.1/dns-query)</option>
+                                <option value="cloudflare-dot">Cloudflare DoT (tls://1.1.1.1)</option>
+                                <option value="google-doh">Google DoH (https://dns.google/dns-query)</option>
+                                <option value="quad9-doh">Quad9 DoH (https://dns.quad9.net/dns-query)</option>
+                                <option value="adguard-doh">AdGuard DoH (https://dns.adguard-dns.com/dns-query)</option>
+                                <option value="adguard-doq">AdGuard DoQ (quic://dns.adguard.com:784)</option>
+                                <option value="wg">WireGuard / Node Native DNS</option>
+                                <option value="custom">Custom DoH / DoT / DoQ / IP</option>
+                            </select>
+                        </div>
+
+                        <div id="custom-dns-panel" class="form-group">
+                            <label class="form-label" for="mainDnsInput">DNS Server URL / IP:</label>
+                            <input type="text" id="mainDnsInput" class="modern-input full-width" value="https://my.ublockdns.com/b6xylfcw" placeholder="https://... or tls://... or quic://..." autocomplete="off" spellcheck="false" />
+                        </div>
+
+                        <div class="form-group">
+                            <label class="form-label" for="proxyServerDnsInput">Proxy Server DNS (Bootstrap):</label>
+                            <input type="text" id="proxyServerDnsInput" class="modern-input full-width" value="1.1.1.1, 8.8.8.8" placeholder="1.1.1.1, 8.8.8.8" autocomplete="off" spellcheck="false" />
+                            <small class="setting-hint">Resolves proxy server domain names without chicken-and-egg lockups</small>
+                        </div>
+
+                        <div class="form-group">
+                            <label class="form-label" for="bootstrapDnsInput">Bootstrap Nameserver:</label>
+                            <input type="text" id="bootstrapDnsInput" class="modern-input full-width" value="1.1.1.1, 1.0.0.1" placeholder="1.1.1.1, 1.0.0.1" autocomplete="off" spellcheck="false" />
+                        </div>
+
+                        <div class="form-group">
+                            <label class="form-label" for="directDnsInput">Direct DNS (Iran / LAN):</label>
+                            <input type="text" id="directDnsInput" class="modern-input full-width" value="system" placeholder="system" autocomplete="off" spellcheck="false" />
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Advanced & DPI Circumvention Settings -->
+            <div class="section-title">DPI Circumvention Settings</div>
+
+            <div class="musor1">
+                <div class="settings-card">
+                    <div class="settings-group-title">Junk Packet Settings</div>
+
+                    <label class="modern-checkbox" id="amnezia15-toggle-label">
+                        <div class="checkbox">
+                            <input type="checkbox" id="enableAmnezia15" class="hidden" checked/>
+                            <span class="checkmark"></span>
+                            <span class="option-label amnezia15-label">Enable Amnezia 1.5 (I1-I5 Payload)</span>
+                        </div>
+                    </label>
+
+                    <div class="radio-group-vertical">
+                        <label class="radio-option-item">
+                          <div class="checkbox modern-radio">
+                            <input type="radio" id="junk1" name="junk" class="radio" checked/>
+                            <span class="radio-fakeradio"></span>
+                            <span class="option-label">Light (jc=3, jmin=1, jmax=3)</span>
+                          </div>
+                        </label>
+
+                        <label class="radio-option-item">
+                          <div class="checkbox modern-radio">
+                            <input type="radio" id="junk2" name="junk" class="radio" />
+                            <span class="radio-fakeradio"></span>
+                            <span class="option-label">Heavy (jc=5, jmin=10, jmax=40)</span>
+                          </div>
+                        </label>
+
+                        <label class="radio-option-item">
+                          <div class="checkbox modern-radio">
+                            <input type="radio" id="junk3" name="junk" class="radio" />
+                            <span class="radio-fakeradio"></span>
+                            <span class="option-label">Custom Settings</span>
+                          </div>
+                        </label>
+                    </div>
+
+                    <div id="standard-junk-inputs" class="custom-inputs hidden">
+                        <div class="param-row">
+                            <label class="param-label" for="jc1">jc =</label>
+                            <input type="number" id="jc1" class="param-input" maxlength="3" placeholder="3" value="3" />
+                        </div>
+                        <div class="param-row">
+                            <label class="param-label" for="jmin1">jmin =</label>
+                            <input type="number" id="jmin1" class="param-input" maxlength="4" placeholder="1" value="1" />
+                        </div>
+                        <div class="param-row">
+                            <label class="param-label" for="jmax1">jmax =</label>
+                            <input type="number" id="jmax1" class="param-input" maxlength="4" placeholder="3" value="3" />
+                        </div>
+                        <div class="junk-actions-row">
+                            <button class="randombtn modern-secondary-btn" id="randomJunkBtn" type="button">
+                                <span>Generate Random</span>
+                            </button>
+                            <button class="modern-secondary-btn" id="resetJunkBtn" type="button" title="Reset to defaults">
+                                <span>Reset Defaults</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="amnezia15-inputs" class="settings-card amnezia15-inputs-panel">
+                    <div class="settings-group-title amnezia15-group-title">Amnezia 1.5 Parameters (I1 Init Packet)</div>
+                    <div class="form-group">
+                        <div class="form-label-row">
+                            <label class="form-label" for="i1_1">I1 =</label>
+                            <span class="payload-badge">AmneziaWG 1.5 Hex</span>
+                        </div>
+                        <textarea id="i1_1" class="i1-textarea" placeholder="Enter I1 value or leave blank for default" spellcheck="false" autocomplete="off"></textarea>
+                    </div>
+                    <button class="modern-secondary-btn" id="resetAmnezia15Btn" type="button" style="margin-top: 0.75rem;">
+                        <span>Reset I1 to Default</span>
+                    </button>
+                </div>
+
+                <div class="settings-card mtu-panel">
+                    <div class="settings-group-title">MTU Settings</div>
+                    <div class="param-row">
+                        <label class="param-label" for="customMTU">MTU =</label>
+                        <input type="number" id="customMTU" class="param-input" maxlength="4" placeholder="1420" value="1420" />
+                    </div>
+                    <small class="setting-hint">Default: 1420. Recommended range for VPN: 1280-1420</small>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Confirm Append or Replace Modal -->
+    <div id="appendModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+        <div class="modal-box">
+            <div class="modal-header">
+                <h2 id="modalTitle">Existing Configurations Detected</h2>
+                <button type="button" class="modal-close" id="modalCloseBtn" aria-label="Close dialog">&times;</button>
+            </div>
+            <p class="modal-subtitle">
+                You already have configurations in the editor. Would you like to append the new configuration(s) to your existing list, or replace them?
+            </p>
+            <div class="modal-meta-box">
+                <div class="modal-meta-row">
+                    <span>Incoming Configurations:</span>
+                    <span id="modalIncomingCount" class="modal-meta-highlight">1 item</span>
+                </div>
+                <div class="modal-meta-row">
+                    <span>Current In Editor:</span>
+                    <span id="modalCurrentCount" class="modal-meta-highlight">0 items</span>
+                </div>
+            </div>
+            <div class="modal-actions">
+                <button type="button" id="modalCancelBtn" class="modal-btn modal-btn-secondary" title="Cancel without modifying existing configurations">
+                    <span>Cancel</span>
+                </button>
+                <button type="button" id="modalReplaceBtn" class="modal-btn modal-btn-danger" title="Discard current editor content and use only incoming configurations">
+                    <span>Replace All</span>
+                </button>
+                <button type="button" id="modalAppendBtn" class="modal-btn modal-btn-primary" title="Keep existing configurations and add new ones to the end">
+                    <span>Append</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Notification Toast -->
+    <div id="notification" class="notification hidden"></div>
+  </div>
+</body>
+</html>

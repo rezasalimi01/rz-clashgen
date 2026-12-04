@@ -1,0 +1,1574 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Universal Proxy Converter to Clash Meta / Mihomo Core
+Supports: WireGuard, AmneziaWG, OpenVPN (.ovpn), VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC
+Usage:
+    python converter.py --input ./configs --output clash_config.yaml --iran-bypass
+    python converter.py --input links.txt --output clash_config.yaml
+"""
+
+import os
+import re
+import sys
+import json
+import base64
+import argparse
+from urllib.parse import urlparse, parse_qs, unquote
+from typing import List, Dict, Any, Optional
+
+if sys.stdout.encoding != 'utf-8':
+    try:
+        sys.stdout.reconfigure(encoding='utf-8')
+    except Exception:
+        pass
+if sys.stderr.encoding != 'utf-8':
+    try:
+        sys.stderr.reconfigure(encoding='utf-8')
+    except Exception:
+        pass
+
+DEFAULT_I1 = '<b 0xc70000000108ce1bf31eec7d93360000449e227e4596ed7f75c4d35ce31880b4133107c822c6355b51f0d7c1bba96d5c210a48aca01885fed0871cfc37d59137d73b506dc013bb4a13c060ca5b04b7ae215af71e37d6e8ff1db235f9fe0c25cb8b492471054a7c8d0d6077d430d07f6e87a8699287f6e69f54263c7334a8e144a29851429bf2e350e519445172d36953e96085110ce1fb641e5efad42c0feb4711ece959b72cc4d6f3c1e83251adb572b921534f6ac4b10927167f41fe50040a75acef62f45bded67c0b45b9d655ce374589cad6f568b8475b2e8921ff98628f86ff2eb5bcce6f3ddb7dc89e37c5b5e78ddc8d93a58896e530b5f9f1448ab3b7a1d1f24a63bf981634f6183a21af310ffa52e9ddf5521561760288669de01a5f2f1a4f922e68d0592026bbe4329b654d4f5d6ace4f6a23b8560b720a5350691c0037b10acfac9726add44e7d3e880ee6f3b0d6429ff33655c297fee786bb5ac032e48d2062cd45e305e6d8d8b82bfbf0fdbc5ec09943d1ad02b0b5868ac4b24bb10255196be883562c35a713002014016b8cc5224768b3d330016cf8ed9300fe6bf39b4b19b3667cddc6e7c7ebe4437a58862606a2a66bd4184b09ab9d2cd3d3faed4d2ab71dd821422a9540c4c5fa2a9b2e6693d411a22854a8e541ed930796521f03a54254074bc4c5bca152a1723260e7d70a24d49720acc544b41359cfc252385bda7de7d05878ac0ea0343c77715e145160e6562161dfe2024846dfda3ce99068817a2418e66e4f37dea40a21251c8a034f83145071d93baadf050ca0f95dc9ce2338fb082d64fbc8faba905cec66e65c0e1f9b003c32c943381282d4ab09bef9b6813ff3ff5118623d2617867e25f0601df583c3ac51bc6303f79e68d8f8de4b8363ec9c7728b3ec5fcd5274edfca2a42f2727aa223c557afb33f5bea4f64aeb252c0150ed734d4d8eccb257824e8e090f65029a3a042a51e5cc8767408ae07d55da8507e4d009ae72c47ddb138df3cab6cc023df2532f88fb5a4c4bd917fafde0f3134be09231c389c70bc55cb95a779615e8e0a76a2b4d943aabfde0e394c985c0cb0376930f92c5b6998ef49ff4a13652b787503f55c4e3d8eebd6e1bc6db3a6d405d8405bd7a8db7cefc64d16e0d105a468f3d33d29e5744a24c4ac43ce0eb1bf6b559aed520b91108cda2de6e2c4f14bc4f4dc58712580e07d217c8cca1aaf7ac04bab3e7b1008b966f1ed4fba3fd93a0a9d3a27127e7aa587fbcc60d548300146bdc126982a58ff5342fc41a43f83a3d2722a26645bc961894e339b953e78ab395ff2fb854247ad06d446cc2944a1aefb90573115dc198f5c1efbc22bc6d7a74e41e666a643d5f85f57fde81b87ceff95353d22ae8bab11684180dd142642894d8dc34e402f802c2fd4a73508ca99124e428d67437c871dd96e506ffc39c0fc401f666b437adca41fd563cbcfd0fa22fbbf8112979c4e677fb533d981745cceed0fe96da6cc0593c430bbb71bcbf924f70b4547b0bb4d41c94a09a9ef1147935a5c75bb2f721fbd24ea6a9f5c9331187490ffa6d4e34e6bb30c2c54a0344724f01088fb2751a486f425362741664efb287bce66c4a544c96fa8b124d3c6b9eaca170c0b530799a6e878a57f402eb0016cf2689d55c76b2a91285e2273763f3afc5bc9398273f5338a06d>'
+
+IATA_CITIES = {
+    'rix': ('Latvia', '🇱🇻'),
+    'tia': ('Albania', '🇦🇱'),
+    'ams': ('Netherlands', '🇳🇱'),
+    'fra': ('Germany', '🇩🇪'),
+    'ber': ('Germany', '🇩🇪'),
+    'par': ('France', '🇫🇷'),
+    'lon': ('United Kingdom', '🇬🇧'),
+    'zrh': ('Switzerland', '🇨🇭'),
+    'vie': ('Austria', '🇦🇹'),
+    'mad': ('Spain', '🇪🇸'),
+    'rom': ('Italy', '🇮🇹'),
+    'waw': ('Poland', '🇵🇱'),
+    'ist': ('Turkey', '🇹🇷'),
+    'nyc': ('United States', '🇺🇸'),
+    'lax': ('United States', '🇺🇸'),
+    'ord': ('United States', '🇺🇸'),
+    'chicago': ('United States', '🇺🇸'),
+    'sin': ('Singapore', '🇸🇬'),
+    'tyo': ('Japan', '🇯🇵'),
+    'tokyo': ('Japan', '🇯🇵'),
+    'syd': ('Australia', '🇦🇺'),
+    'dxb': ('UAE', '🇦🇪')
+}
+
+COUNTRY_FLAGS = {
+    'US': '🇺🇸', 'GB': '🇬🇧', 'DE': '🇩🇪', 'NL': '🇳🇱', 'FR': '🇫🇷',
+    'CA': '🇨🇦', 'JP': '🇯🇵', 'SG': '🇸🇬', 'CH': '🇨🇭', 'SE': '🇸🇪',
+    'LV': '🇱🇻', 'AL': '🇦🇱', 'AT': '🇦🇹', 'ES': '🇪🇸', 'IT': '🇮🇹',
+    'PL': '🇵🇱', 'TR': '🇹🇷', 'AU': '🇦🇺', 'AE': '🇦🇪', 'FI': '🇫🇮',
+    'NO': '🇳🇴', 'DK': '🇩🇰', 'IE': '🇮🇪', 'BE': '🇧🇪', 'RO': '🇷🇴'
+}
+
+COUNTRY_NAMES = {
+    'US': 'United States', 'GB': 'United Kingdom', 'DE': 'Germany',
+    'NL': 'Netherlands', 'FR': 'France', 'CA': 'Canada', 'JP': 'Japan',
+    'SG': 'Singapore', 'CH': 'Switzerland', 'SE': 'Sweden', 'LV': 'Latvia',
+    'AL': 'Albania', 'AT': 'Austria', 'ES': 'Spain', 'IT': 'Italy',
+    'PL': 'Poland', 'TR': 'Turkey', 'AU': 'Australia', 'AE': 'UAE',
+    'FI': 'Finland', 'NO': 'Norway', 'DK': 'Denmark', 'IE': 'Ireland',
+    'BE': 'Belgium', 'RO': 'Romania'
+}
+
+def decode_b64(text: str) -> str:
+    try:
+        clean = text.replace('-', '+').replace('_', '/')
+        pad = len(clean) % 4
+        if pad:
+            clean += '=' * (4 - pad)
+        return base64.b64decode(clean).decode('utf-8', errors='ignore')
+    except Exception:
+        return ''
+
+def detect_country_and_name(raw_name: str, endpoint: str) -> str:
+    clean = re.sub(r'(?i)free#?', '', raw_name or '').strip()
+    clean = re.sub(r'\.(conf|ovpn|txt)$', '', clean, flags=re.I).strip()
+    clean = re.sub(r'^[#\-=\s]+|[#\-=\s]+$', '', clean).strip()
+    clean = re.sub(r'^[0-9]+[\.\)]\s*', '', clean).strip()
+
+    # If flag emoji exists
+    if any(0x1F1E6 <= ord(c) <= 0x1F1FF for c in clean):
+        return clean
+
+    detected_country = None
+    detected_flag = None
+
+    tokens = [t for t in re.split(r'[^a-zA-Z0-9]', clean.lower()) if t]
+    for t in tokens:
+        if t in IATA_CITIES:
+            detected_country, detected_flag = IATA_CITIES[t]
+            break
+        upper = t.upper()
+        if upper in COUNTRY_FLAGS and upper in COUNTRY_NAMES:
+            detected_country = COUNTRY_NAMES[upper]
+            detected_flag = COUNTRY_FLAGS[upper]
+            break
+
+    if not detected_country and endpoint:
+        host_tokens = [t for t in re.split(r'[^a-zA-Z0-9]', endpoint.split(':')[0].lower()) if t]
+        for t in host_tokens:
+            if t in IATA_CITIES:
+                detected_country, detected_flag = IATA_CITIES[t]
+                break
+            upper = t.upper()
+            if upper in COUNTRY_FLAGS and upper in COUNTRY_NAMES:
+                detected_country = COUNTRY_NAMES[upper]
+                detected_flag = COUNTRY_FLAGS[upper]
+                break
+
+    if detected_flag and detected_country:
+        brand = "Privado " if "privado" in clean.lower() else ""
+        return f"{detected_flag} {brand}{detected_country}"
+
+    return clean or "🌐 Proxy Node"
+
+# --- 1. WireGuard Parser ---
+def parse_wireguard(content: str) -> List[Dict[str, Any]]:
+    lines = content.replace('\r\n', '\n').split('\n')
+    configs = []
+    current_cfg = None
+    pending_comments = []
+    current_section = None
+
+    for line in lines:
+        trimmed = line.strip()
+        if not trimmed:
+            continue
+
+        if trimmed.startswith('#'):
+            comment = trimmed.lstrip('#').strip()
+            if comment and not any(k in comment.lower() for k in ['generated', 'clash', 'mihomo']):
+                pending_comments.append(comment)
+            continue
+
+        if trimmed.startswith('[') and trimmed.endswith(']'):
+            sec = trimmed[1:-1].lower()
+            if sec == 'interface':
+                if current_cfg and 'privatekey' in current_cfg['interface']:
+                    configs.append(current_cfg)
+                current_cfg = {
+                    'name': pending_comments[-1] if pending_comments else '',
+                    'interface': {'amneziaOptions': {}},
+                    'peers': []
+                }
+                pending_comments = []
+                current_section = 'interface'
+                continue
+            elif sec == 'peer':
+                if current_cfg:
+                    current_cfg['peers'].append({'amneziaOptions': {}})
+                    current_section = 'peer'
+                continue
+
+        if not current_cfg:
+            continue
+
+        if '=' in trimmed:
+            key, val = [x.strip() for x in trimmed.split('=', 1)]
+            key_lower = key.lower()
+            amnezia_keys = ['jc', 'jmin', 'jmax', 's1', 's2', 'h1', 'h2', 'h3', 'h4', 'i1', 'i2', 'i3', 'i4', 'i5']
+            if current_section == 'interface':
+                if key_lower in amnezia_keys:
+                    current_cfg['interface']['amneziaOptions'][key_lower] = val
+                else:
+                    current_cfg['interface'][key_lower] = val
+            elif current_section == 'peer' and current_cfg['peers']:
+                cur_peer = current_cfg['peers'][-1]
+                if key_lower in amnezia_keys:
+                    cur_peer['amneziaOptions'][key_lower] = val
+                else:
+                    cur_peer[key_lower] = val
+
+    if current_cfg and 'privatekey' in current_cfg['interface']:
+        configs.append(current_cfg)
+
+    proxies = []
+    for idx, cfg in enumerate(configs):
+        peer = cfg['peers'][0] if cfg['peers'] else {}
+        endpoint = peer.get('endpoint', '127.0.0.1:51820')
+        server, port = endpoint.split(':') if ':' in endpoint else (endpoint, '51820')
+        client_ip = cfg['interface'].get('address', '10.0.0.2').split('/')[0].strip()
+
+        proxies.append({
+            'type': 'wireguard',
+            'name': cfg['name'] or f"WireGuard {server}:{port}",
+            'server': server.strip(),
+            'port': int(port.strip()),
+            'ip': client_ip,
+            'private_key': cfg['interface'].get('privatekey', ''),
+            'public_key': peer.get('publickey', ''),
+            'preshared_key': peer.get('presharedkey', None),
+            'mtu': int(cfg['interface'].get('mtu', 1420)),
+            'amnezia_options': cfg['interface'].get('amneziaOptions', {})
+        })
+    return proxies
+
+# --- 2. OpenVPN Parser ---
+def parse_openvpn(raw_text: str) -> List[Dict[str, Any]]:
+    lines = raw_text.replace('\r\n', '\n').split('\n')
+    name = ''
+    server = ''
+    port = 1194
+    proto = 'udp'
+    cipher = ''
+    auth = ''
+    key_direction = ''
+    comp_lzo = None
+    username = ''
+    password = ''
+    mtu = 1500
+
+    in_tag = None
+    tag_buffers = {}
+    pending_comments = []
+
+    for line in lines:
+        trimmed = line.strip()
+        if not trimmed:
+            continue
+
+        if trimmed.startswith('#') or trimmed.startswith(';'):
+            comment = re.sub(r'^[#;]+\s*', '', trimmed).strip()
+            comment = re.sub(r'^[#\-=\s]+|[#\-=\s]+$', '', comment).strip()
+            if comment and not any(k in comment.lower() for k in ['generated', 'clash', 'mihomo']):
+                pending_comments.append(comment)
+            continue
+
+        if trimmed.startswith('[') and trimmed.endswith(']'):
+            pending_comments = []
+            continue
+
+        tag_open = re.match(r'^<([a-zA-Z0-9_-]+)>', trimmed)
+        if tag_open:
+            in_tag = tag_open.group(1).lower()
+            tag_buffers[in_tag] = []
+            if not name and pending_comments:
+                name = pending_comments[-1]
+                pending_comments = []
+            continue
+
+        tag_close = re.match(r'^</([a-zA-Z0-9_-]+)>', trimmed)
+        if tag_close:
+            in_tag = None
+            continue
+
+        if in_tag:
+            tag_buffers[in_tag].append(trimmed)
+            continue
+
+        parts = trimmed.split()
+        cmd = parts[0].lower()
+
+        if cmd in ('remote', 'client', 'dev', 'proto'):
+            if not name and pending_comments:
+                name = pending_comments[-1]
+                pending_comments = []
+
+        if cmd == 'remote':
+            if len(parts) > 1:
+                server = parts[1]
+            if len(parts) > 2:
+                port = int(parts[2]) if parts[2].isdigit() else 1194
+            if len(parts) > 3:
+                proto = 'tcp' if 'tcp' in parts[3].lower() else 'udp'
+        elif cmd == 'port' and len(parts) > 1 and parts[1].isdigit():
+            port = int(parts[1])
+        elif cmd == 'proto' and len(parts) > 1:
+            proto = 'tcp' if 'tcp' in parts[1].lower() else 'udp'
+        elif cmd == 'cipher' and len(parts) > 1:
+            cipher = parts[1]
+        elif cmd == 'auth' and len(parts) > 1:
+            auth = parts[1]
+        elif cmd == 'key-direction' and len(parts) > 1:
+            key_direction = parts[1]
+        elif cmd == 'comp-lzo':
+            comp_lzo = False if (len(parts) > 1 and parts[1].lower() == 'no') else True
+        elif cmd == 'tun-mtu' and len(parts) > 1 and parts[1].isdigit():
+            mtu = int(parts[1])
+
+    if 'auth-user-pass' in tag_buffers:
+        up = [l for l in tag_buffers['auth-user-pass'] if l]
+        if len(up) >= 1:
+            username = up[0]
+        if len(up) >= 2:
+            password = up[1]
+
+    if not server:
+        return []
+
+    return [{
+        'type': 'openvpn',
+        'name': name or f"OpenVPN {server}:{port}",
+        'server': server,
+        'port': port,
+        'proto': proto,
+        'cipher': cipher or None,
+        'auth': auth or None,
+        'key_direction': key_direction or None,
+        'comp_lzo': comp_lzo,
+        'mtu': mtu,
+        'username': username or None,
+        'password': password or None,
+        'ca': '\n'.join(tag_buffers['ca']) if 'ca' in tag_buffers else None,
+        'cert': '\n'.join(tag_buffers['cert']) if 'cert' in tag_buffers else None,
+        'key': '\n'.join(tag_buffers['key']) if 'key' in tag_buffers else None,
+        'tls_auth': '\n'.join(tag_buffers['tls-auth']) if 'tls-auth' in tag_buffers else None,
+        'tls_crypt': '\n'.join(tag_buffers['tls-crypt']) if 'tls-crypt' in tag_buffers else None
+    }]
+
+# --- 3. VLESS Parser ---
+def parse_vless(link: str) -> Optional[Dict[str, Any]]:
+    try:
+        u = urlparse(link)
+        uuid = unquote(u.username or '')
+        server = u.hostname or ''
+        port = u.port or 443
+        remark = unquote(u.fragment) if u.fragment else f"VLESS {server}:{port}"
+        qs = parse_qs(u.query)
+
+        raw_net = (qs.get('type', ['']) or qs.get('network', ['']))[0].lower() or 'tcp'
+        network = 'xhttp' if raw_net == 'splithttp' else raw_net
+        security = qs.get('security', ['none'])[0].lower()
+        flow = qs.get('flow', [''])[0]
+        host = qs.get('host', [''])[0]
+        sni = (qs.get('sni', ['']) or qs.get('peer', ['']))[0] or host or server
+        fp = qs.get('fp', [''])[0]
+        pbk = qs.get('pbk', [''])[0]
+        sid = qs.get('sid', [''])[0]
+        spx = qs.get('spx', [''])[0]
+        path = qs.get('path', [''])[0]
+        service_name = (qs.get('serviceName', ['']) or qs.get('service_name', ['']))[0]
+        alpn = qs.get('alpn', [''])[0]
+        encryption = qs.get('encryption', [''])[0]
+        pin_sha256 = (qs.get('pinSHA256', ['']) or qs.get('pcs', ['']))[0]
+
+        extra_obj = {}
+        extra_raw = qs.get('extra', [''])[0]
+        if extra_raw:
+            try:
+                extra_obj = json.loads(unquote(extra_raw))
+            except Exception:
+                try:
+                    extra_obj = json.loads(extra_raw)
+                except Exception:
+                    pass
+
+        proxy = {
+            'type': 'vless',
+            'name': remark,
+            'server': server,
+            'port': port,
+            'uuid': uuid,
+            'udp': True
+        }
+        if flow:
+            proxy['flow'] = flow
+
+        is_tls = security in ('tls', 'reality')
+        if is_tls:
+            proxy['tls'] = True
+            if sni:
+                proxy['servername'] = sni
+            if fp:
+                proxy['client_fingerprint'] = fp
+            if pin_sha256:
+                proxy['fingerprint'] = pin_sha256
+
+        if security == 'reality':
+            proxy['reality_opts'] = {'public_key': pbk}
+            if sid:
+                proxy['reality_opts']['short_id'] = sid
+            if spx:
+                proxy['reality_opts']['spider_x'] = spx
+
+        if alpn:
+            proxy['alpn'] = [a.strip() for a in alpn.split(',') if a.strip()]
+
+        if qs.get('allowInsecure', ['0'])[0] in ('1', 'true') or qs.get('insecure', ['0'])[0] in ('1', 'true'):
+            proxy['skip_cert_verify'] = True
+
+        if network == 'ws':
+            proxy['network'] = 'ws'
+            proxy['ws_opts'] = {'path': path or '/'}
+            if host:
+                proxy['ws_opts']['headers'] = {'Host': host}
+        elif network == 'grpc':
+            proxy['network'] = 'grpc'
+            if service_name or path:
+                proxy['grpc_opts'] = {'grpc_service_name': service_name or path}
+        elif network == 'xhttp':
+            proxy['network'] = 'xhttp'
+            x_mode = qs.get('mode', [''])[0] or extra_obj.get('mode', 'stream-up')
+            x_padding = qs.get('xPaddingBytes', [''])[0] or qs.get('x_padding_bytes', [''])[0] or extra_obj.get('xPaddingBytes') or extra_obj.get('x_padding_bytes') or ''
+            proxy['xhttp_opts'] = {
+                'path': path or '/',
+                'host': host or server,
+                'mode': x_mode
+            }
+            if x_padding:
+                proxy['xhttp_opts']['x_padding_bytes'] = x_padding
+            if is_tls and 'alpn' not in proxy:
+                proxy['alpn'] = ['h2']
+        elif network in ('http', 'h2'):
+            proxy['network'] = 'http'
+            proxy['http_opts'] = {'path': [path or '/']}
+            if host:
+                proxy['http_opts']['headers'] = {'Host': [host]}
+
+        if encryption and encryption != 'none':
+            proxy['encryption'] = encryption
+
+        packet_encoding = (qs.get('packetEncoding', ['']) or qs.get('packet_encoding', ['']))[0] or ('xudp' if network == 'xhttp' or 'vision' in flow else '')
+        if packet_encoding:
+            proxy['packet_encoding'] = packet_encoding
+
+        return proxy
+    except Exception:
+        return None
+
+# --- 4. VMess Parser ---
+def parse_vmess(link: str) -> Optional[Dict[str, Any]]:
+    try:
+        b64 = link[8:].strip()
+        decoded = decode_b64(b64)
+        if not decoded:
+            return None
+        data = json.loads(decoded)
+        server = data.get('add') or data.get('host') or ''
+        port = int(data.get('port', 443))
+        name = data.get('ps') or f"VMess {server}:{port}"
+        raw_net = (data.get('net') or 'tcp').lower()
+        net = 'xhttp' if raw_net == 'splithttp' else raw_net
+        tls = data.get('tls') == 'tls'
+
+        proxy = {
+            'type': 'vmess',
+            'name': name,
+            'server': server,
+            'port': port,
+            'uuid': data.get('id', ''),
+            'alter_id': int(data.get('aid', 0)),
+            'cipher': data.get('scy', 'auto'),
+            'udp': True
+        }
+        if tls:
+            proxy['tls'] = True
+            if data.get('sni'):
+                proxy['servername'] = data['sni']
+            elif data.get('host'):
+                proxy['servername'] = data['host']
+            else:
+                proxy['servername'] = server
+            if data.get('fp'):
+                proxy['client_fingerprint'] = data['fp']
+
+        if net == 'ws':
+            proxy['network'] = 'ws'
+            proxy['ws_opts'] = {'path': data.get('path', '/')}
+            if data.get('host'):
+                proxy['ws_opts']['headers'] = {'Host': data['host']}
+        elif net == 'grpc':
+            proxy['network'] = 'grpc'
+            s_name = data.get('path') or data.get('serviceName')
+            if s_name:
+                proxy['grpc_opts'] = {'grpc_service_name': s_name}
+        elif net == 'xhttp':
+            proxy['network'] = 'xhttp'
+            proxy['xhttp_opts'] = {
+                'path': data.get('path', '/'),
+                'host': data.get('host') or server,
+                'mode': data.get('mode', 'stream-up')
+            }
+            if data.get('xPaddingBytes') or data.get('x_padding_bytes'):
+                proxy['xhttp_opts']['x_padding_bytes'] = data.get('xPaddingBytes') or data.get('x_padding_bytes')
+
+        if data.get('packetEncoding') or data.get('packet_encoding'):
+            proxy['packet_encoding'] = data.get('packetEncoding') or data.get('packet_encoding')
+
+        return proxy
+    except Exception:
+        return None
+
+# --- 5. Trojan Parser ---
+def parse_trojan(link: str) -> Optional[Dict[str, Any]]:
+    try:
+        u = urlparse(link)
+        password = unquote(u.username or '')
+        server = u.hostname or ''
+        port = u.port or 443
+        remark = unquote(u.fragment) if u.fragment else f"Trojan {server}:{port}"
+        qs = parse_qs(u.query)
+
+        host = qs.get('host', [''])[0]
+        sni = (qs.get('sni', ['']) or qs.get('peer', ['']))[0] or host or server
+        raw_net = (qs.get('type', ['']) or qs.get('network', ['']))[0].lower() or 'tcp'
+        network = 'xhttp' if raw_net == 'splithttp' else raw_net
+        path = qs.get('path', [''])[0]
+        service_name = (qs.get('serviceName', ['']) or qs.get('service_name', ['']))[0]
+        fp = qs.get('fp', [''])[0]
+        pin_sha256 = (qs.get('pinSHA256', ['']) or qs.get('pcs', ['']))[0]
+        alpn = qs.get('alpn', [''])[0]
+        allow_insecure = qs.get('allowInsecure', ['0'])[0] in ('1', 'true') or qs.get('insecure', ['0'])[0] in ('1', 'true')
+
+        proxy = {
+            'type': 'trojan',
+            'name': remark,
+            'server': server,
+            'port': port,
+            'password': password,
+            'udp': True
+        }
+        if sni:
+            proxy['sni'] = sni
+        if fp:
+            proxy['client_fingerprint'] = fp
+        if pin_sha256:
+            proxy['fingerprint'] = pin_sha256
+        if alpn:
+            proxy['alpn'] = [a.strip() for a in alpn.split(',') if a.strip()]
+        if allow_insecure:
+            proxy['skip_cert_verify'] = True
+
+        if network == 'ws':
+            proxy['network'] = 'ws'
+            proxy['ws_opts'] = {'path': path or '/'}
+            if host:
+                proxy['ws_opts']['headers'] = {'Host': host}
+        elif network == 'grpc':
+            proxy['network'] = 'grpc'
+            if service_name or path:
+                proxy['grpc_opts'] = {'grpc_service_name': service_name or path}
+        elif network == 'xhttp':
+            proxy['network'] = 'xhttp'
+            proxy['xhttp_opts'] = {
+                'path': path or '/',
+                'host': host or server,
+                'mode': qs.get('mode', ['stream-up'])[0]
+            }
+
+        return proxy
+    except Exception:
+        return None
+
+# --- 6. Shadowsocks Parser ---
+def parse_shadowsocks(link: str) -> Optional[Dict[str, Any]]:
+    try:
+        body = link[5:]
+        remark = ""
+        if '#' in body:
+            body, remark = body.split('#', 1)
+            remark = unquote(remark)
+
+        server = ""
+        port = 8388
+        cipher = ""
+        password = ""
+        plugin = ""
+        plugin_opts = None
+
+        if '@' in body:
+            # SIP002: ss://base64(method:password)@host:port/?plugin=...
+            creds_part, host_part = body.split('@', 1)
+            creds = decode_b64(creds_part)
+            if ':' in creds:
+                cipher, password = creds.split(':', 1)
+            hp_url = urlparse('http://' + host_part)
+            server = hp_url.hostname or ''
+            port = hp_url.port or 8388
+            qs = parse_qs(hp_url.query)
+            if 'plugin' in qs:
+                p_raw = unquote(qs['plugin'][0])
+                parts = p_raw.split(';')
+                plugin = parts[0]
+                plugin_opts = {}
+                for opt in parts[1:]:
+                    if '=' in opt:
+                        k, v = opt.split('=', 1)
+                        plugin_opts[k] = v
+        else:
+            decoded = decode_b64(body)
+            if '@' in decoded:
+                creds, hp = decoded.rsplit('@', 1)
+                if ':' in creds:
+                    cipher, password = creds.split(':', 1)
+                if ':' in hp:
+                    server, p_str = hp.rsplit(':', 1)
+                    port = int(p_str) if p_str.isdigit() else 8388
+
+        if server and cipher and password:
+            proxy = {
+                'type': 'ss',
+                'name': remark or f"Shadowsocks {server}:{port}",
+                'server': server,
+                'port': port,
+                'cipher': cipher,
+                'password': password,
+                'udp': True
+            }
+            if plugin:
+                proxy['plugin'] = plugin
+                if plugin_opts:
+                    proxy['plugin_opts'] = plugin_opts
+            return proxy
+        return None
+    except Exception:
+        return None
+
+# --- 7. Hysteria 2 Parser ---
+def parse_hysteria2(link: str) -> Optional[Dict[str, Any]]:
+    try:
+        norm = re.sub(r'(?i)^hy2://', 'hysteria2://', link)
+        u = urlparse(norm)
+        password = unquote(u.username or '')
+        server = u.hostname or ''
+        port = u.port or 443
+        remark = unquote(u.fragment) if u.fragment else f"Hysteria2 {server}:{port}"
+        qs = parse_qs(u.query)
+
+        sni = qs.get('sni', [''])[0]
+        obfs = qs.get('obfs', [''])[0]
+        obfs_pass = (qs.get('obfs-password', ['']) or qs.get('obfs_password', ['']))[0]
+        insecure = qs.get('insecure', ['0'])[0] in ('1', 'true')
+
+        proxy = {
+            'type': 'hysteria2',
+            'name': remark,
+            'server': server,
+            'port': port,
+            'password': password
+        }
+        if sni:
+            proxy['sni'] = sni
+        if obfs:
+            proxy['obfs'] = obfs
+            if obfs_pass:
+                proxy['obfs_password'] = obfs_pass
+        if insecure:
+            proxy['skip_cert_verify'] = True
+        return proxy
+    except Exception:
+        return None
+
+# --- 8. TUIC Parser ---
+def parse_tuic(link: str) -> Optional[Dict[str, Any]]:
+    try:
+        u = urlparse(link)
+        uuid = unquote(u.username or '')
+        password = unquote(u.password or '')
+        server = u.hostname or ''
+        port = u.port or 8443
+        remark = unquote(u.fragment) if u.fragment else f"TUIC {server}:{port}"
+        qs = parse_qs(u.query)
+
+        sni = qs.get('sni', [''])[0]
+        alpn = qs.get('alpn', ['h3'])[0].split(',')
+        cc = (qs.get('congestion_control', ['']) or qs.get('cc', ['bbr']))[0]
+        udp_mode = qs.get('udp_relay_mode', ['native'])[0]
+
+        return {
+            'type': 'tuic',
+            'name': remark,
+            'server': server,
+            'port': port,
+            'uuid': uuid,
+            'password': password,
+            'sni': sni or None,
+            'alpn': alpn,
+            'congestion_controller': cc,
+            'udp_relay_mode': udp_mode
+        }
+    except Exception:
+        return None
+
+# --- JSON Proxy Normalizer ---
+def normalize_json_proxy(item: Dict[str, Any], fallback_name: str = "") -> Optional[Dict[str, Any]]:
+    if not isinstance(item, dict):
+        return None
+    raw_type = (item.get('type') or item.get('protocol') or '').lower()
+    if not raw_type or raw_type in ('freedom', 'blackhole', 'dns', 'loopback'):
+        return None
+
+    settings = item.get('settings') or {}
+    vnext_list = settings.get('vnext') or []
+    vnext = vnext_list[0] if isinstance(vnext_list, list) and vnext_list else {}
+    users_list = vnext.get('users') or []
+    vnext_user = users_list[0] if isinstance(users_list, list) and users_list else {}
+    srv_list = settings.get('servers') or []
+    srv_obj = srv_list[0] if isinstance(srv_list, list) and srv_list else {}
+
+    server = item.get('server') or item.get('add') or item.get('hostname') or vnext.get('address') or srv_obj.get('address') or settings.get('address') or ''
+    port = int(item.get('server_port') or item.get('port') or vnext.get('port') or srv_obj.get('port') or settings.get('port') or 443)
+    if not server:
+        return None
+
+    stream = item.get('streamSettings') or {}
+    tls_settings = stream.get('tlsSettings') or item.get('tlsSettings') or {}
+    reality_settings = stream.get('realitySettings') or item.get('realitySettings') or {}
+    xhttp_raw = stream.get('xhttpSettings') or stream.get('xHTTPSettings') or item.get('xhttpSettings') or item.get('xHTTPSettings') or {}
+    ws_raw = stream.get('wsSettings') or item.get('wsSettings') or {}
+    grpc_raw = stream.get('grpcSettings') or item.get('grpcSettings') or {}
+    http_raw = stream.get('httpSettings') or item.get('httpSettings') or {}
+    trans = item.get('transport') or xhttp_raw or ws_raw or grpc_raw or http_raw or {}
+
+    raw_tag = item.get('tag') if item.get('tag') and item.get('tag') != 'proxy' else ''
+    name = item.get('name') or item.get('remarks') or item.get('ps') or raw_tag or fallback_name or item.get('tag') or f"{raw_type.upper()} {server}:{port}"
+    raw_net = (trans.get('type') or stream.get('network') or item.get('network') or item.get('net') or 'tcp').lower()
+    net = 'xhttp' if raw_net == 'splithttp' else raw_net
+    security = (stream.get('security') or item.get('security') or '').lower()
+    is_tls = item.get('tls') is True or security in ('tls', 'reality')
+
+    resolved_sni = item.get('servername') or item.get('sni') or tls_settings.get('serverName') or reality_settings.get('serverName') or trans.get('host') or item.get('host') or server
+    resolved_client_fp = item.get('client_fingerprint') or item.get('clientFingerprint') or item.get('fp') or tls_settings.get('fingerprint') or reality_settings.get('fingerprint') or ''
+    resolved_cert_fp = item.get('pinSHA256') or item.get('pcs') or tls_settings.get('pinnedPeerCertSha256') or item.get('pinnedPeerCertSha256') or (item.get('fingerprint') if item.get('tls') is True else '') or ''
+    resolved_alpn = item.get('alpn') or tls_settings.get('alpn')
+    skip_cert_verify = bool(item.get('skipCertVerify') or item.get('skip_cert_verify') or tls_settings.get('allowInsecure'))
+
+    if raw_type == 'vless':
+        uuid = item.get('uuid') or item.get('id') or vnext_user.get('id') or settings.get('id') or ''
+        if not uuid:
+            return None
+        flow = item.get('flow') or vnext_user.get('flow') or settings.get('flow') or ''
+        encryption = item.get('encryption') or vnext_user.get('encryption') or settings.get('encryption') or ''
+
+        proxy = {
+            'type': 'vless',
+            'name': name,
+            'server': server,
+            'port': port,
+            'uuid': uuid,
+            'udp': item.get('udp', True) is not False
+        }
+        if flow:
+            proxy['flow'] = flow
+        if is_tls:
+            proxy['tls'] = True
+            proxy['servername'] = resolved_sni
+            if resolved_client_fp:
+                proxy['client_fingerprint'] = resolved_client_fp
+            if resolved_cert_fp:
+                proxy['fingerprint'] = resolved_cert_fp
+            if skip_cert_verify:
+                proxy['skip_cert_verify'] = True
+        if item.get('reality_opts') or item.get('realityOpts') or security == 'reality':
+            ro = item.get('reality_opts') or item.get('realityOpts') or reality_settings
+            proxy['reality_opts'] = {
+                'public_key': ro.get('public_key') or ro.get('publicKey') or item.get('pbk', ''),
+                'short_id': ro.get('short_id') or ro.get('shortId') or item.get('sid', '')
+            }
+            spx = ro.get('spider_x') or ro.get('spiderX') or item.get('spx')
+            if spx:
+                proxy['reality_opts']['spider_x'] = spx
+        if resolved_alpn:
+            proxy['alpn'] = resolved_alpn if isinstance(resolved_alpn, list) else [resolved_alpn]
+
+        if net == 'xhttp':
+            proxy['network'] = 'xhttp'
+            extra_obj = trans.get('extra') or {}
+            proxy['xhttp_opts'] = {
+                'path': trans.get('path') or item.get('path') or '/',
+                'host': trans.get('host') or item.get('host') or server,
+                'mode': trans.get('mode') or item.get('mode') or extra_obj.get('mode') or 'stream-up'
+            }
+            padding = trans.get('x_padding_bytes') or trans.get('xPaddingBytes') or item.get('x_padding_bytes') or item.get('xPaddingBytes') or extra_obj.get('xPaddingBytes') or extra_obj.get('x_padding_bytes')
+            if padding:
+                proxy['xhttp_opts']['x_padding_bytes'] = padding
+            if is_tls and 'alpn' not in proxy:
+                proxy['alpn'] = ['h2']
+        elif net == 'ws':
+            proxy['network'] = 'ws'
+            proxy['ws_opts'] = {'path': trans.get('path') or item.get('path') or '/'}
+            ws_host = trans.get('host') or (trans.get('headers') or {}).get('Host') or item.get('host')
+            if ws_host:
+                proxy['ws_opts']['headers'] = {'Host': ws_host}
+        elif net == 'grpc':
+            proxy['network'] = 'grpc'
+            proxy['grpc_opts'] = {'grpc_service_name': trans.get('service_name') or trans.get('serviceName') or item.get('serviceName', '')}
+
+        if encryption and encryption != 'none':
+            proxy['encryption'] = encryption
+        pkt_enc = item.get('packet_encoding') or item.get('packetEncoding') or ('xudp' if net == 'xhttp' or 'vision' in flow else '')
+        if pkt_enc:
+            proxy['packet_encoding'] = pkt_enc
+        return proxy
+
+    if raw_type == 'vmess':
+        uuid = item.get('uuid') or item.get('id') or vnext_user.get('id') or settings.get('id') or ''
+        if not uuid:
+            return None
+        proxy = {
+            'type': 'vmess',
+            'name': name,
+            'server': server,
+            'port': port,
+            'uuid': uuid,
+            'alter_id': int(item.get('alterId') or item.get('aid') or vnext_user.get('alterId') or 0),
+            'cipher': item.get('cipher') or item.get('scy') or vnext_user.get('security') or 'auto',
+            'udp': item.get('udp', True) is not False
+        }
+        if is_tls:
+            proxy['tls'] = True
+            proxy['servername'] = resolved_sni
+            if resolved_client_fp:
+                proxy['client_fingerprint'] = resolved_client_fp
+            if resolved_cert_fp:
+                proxy['fingerprint'] = resolved_cert_fp
+            if skip_cert_verify:
+                proxy['skip_cert_verify'] = True
+        if resolved_alpn:
+            proxy['alpn'] = resolved_alpn if isinstance(resolved_alpn, list) else [resolved_alpn]
+        if net == 'ws':
+            proxy['network'] = 'ws'
+            proxy['ws_opts'] = {'path': trans.get('path') or item.get('path') or '/'}
+            ws_host = trans.get('host') or (trans.get('headers') or {}).get('Host') or item.get('host')
+            if ws_host:
+                proxy['ws_opts']['headers'] = {'Host': ws_host}
+        elif net == 'grpc':
+            proxy['network'] = 'grpc'
+            proxy['grpc_opts'] = {'grpc_service_name': trans.get('service_name') or trans.get('serviceName') or item.get('serviceName', '')}
+        elif net == 'xhttp':
+            proxy['network'] = 'xhttp'
+            proxy['xhttp_opts'] = {
+                'path': trans.get('path') or item.get('path') or '/',
+                'host': trans.get('host') or item.get('host') or server,
+                'mode': trans.get('mode') or item.get('mode') or 'stream-up'
+            }
+            padding = trans.get('x_padding_bytes') or trans.get('xPaddingBytes')
+            if padding:
+                proxy['xhttp_opts']['x_padding_bytes'] = padding
+        return proxy
+
+    if raw_type == 'trojan':
+        password = item.get('password') or srv_obj.get('password') or settings.get('password') or ''
+        if not password:
+            return None
+        proxy = {
+            'type': 'trojan',
+            'name': name,
+            'server': server,
+            'port': port,
+            'password': password,
+            'udp': item.get('udp', True) is not False
+        }
+        proxy['sni'] = resolved_sni
+        if resolved_client_fp:
+            proxy['client_fingerprint'] = resolved_client_fp
+        if resolved_cert_fp:
+            proxy['fingerprint'] = resolved_cert_fp
+        if skip_cert_verify:
+            proxy['skip_cert_verify'] = True
+        if resolved_alpn:
+            proxy['alpn'] = resolved_alpn if isinstance(resolved_alpn, list) else [resolved_alpn]
+        if net == 'ws':
+            proxy['network'] = 'ws'
+            proxy['ws_opts'] = {'path': trans.get('path') or item.get('path') or '/'}
+            ws_host = trans.get('host') or (trans.get('headers') or {}).get('Host') or item.get('host')
+            if ws_host:
+                proxy['ws_opts']['headers'] = {'Host': ws_host}
+        elif net == 'grpc':
+            proxy['network'] = 'grpc'
+            proxy['grpc_opts'] = {'grpc_service_name': trans.get('service_name') or trans.get('serviceName') or item.get('serviceName', '')}
+        return proxy
+
+    return None
+
+# --- Universal Ingestion ---
+def parse_universal_content(text: str) -> List[Dict[str, Any]]:
+    results = []
+    stripped = text.strip()
+
+    # JSON input detection
+    if stripped.startswith('{') or stripped.startswith('['):
+        try:
+            parsed_json = json.loads(stripped)
+            fallback_name = parsed_json.get('remarks', '') if isinstance(parsed_json, dict) else ''
+            items = parsed_json if isinstance(parsed_json, list) else parsed_json.get('outbounds', [parsed_json])
+            for it in items:
+                norm = normalize_json_proxy(it, fallback_name)
+                if norm:
+                    results.append(norm)
+        except Exception:
+            pass
+
+    # WireGuard
+    if '[Interface]' in text or '[interface]' in text:
+        results.extend(parse_wireguard(text))
+
+    # OpenVPN
+    if '<ca>' in text or 'dev tun' in text or ('remote ' in text and 'client' in text):
+        results.extend(parse_openvpn(text))
+
+    # Line by line URI links
+    for line in text.splitlines():
+        trimmed = line.strip()
+        if not trimmed or trimmed.startswith('#'):
+            continue
+
+        if trimmed.startswith('vless://'):
+            p = parse_vless(trimmed)
+            if p: results.append(p)
+        elif trimmed.startswith('vmess://'):
+            p = parse_vmess(trimmed)
+            if p: results.append(p)
+        elif trimmed.startswith('trojan://'):
+            p = parse_trojan(trimmed)
+            if p: results.append(p)
+        elif trimmed.startswith('ss://'):
+            p = parse_shadowsocks(trimmed)
+            if p: results.append(p)
+        elif trimmed.startswith(('hysteria2://', 'hy2://')):
+            p = parse_hysteria2(trimmed)
+            if p: results.append(p)
+        elif trimmed.startswith('tuic://'):
+            p = parse_tuic(trimmed)
+            if p: results.append(p)
+
+    return results
+
+# --- Clash Meta Serializer ---
+def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
+    ptype = p.get('type')
+    name = p.get('name')
+    server = p.get('server')
+    port = p.get('port')
+
+    if ptype == 'wireguard':
+        awg = p.get('amnezia_options', {})
+        res = f"""  - name: "{name}"
+    type: wireguard
+    server: {server}
+    port: {port}
+    ip: {p.get('ip', '10.0.0.2')}
+    private-key: "{p.get('private_key', '')}"
+    public-key: "{p.get('public_key', '')}"
+    allowed-ips: [0.0.0.0/0]
+    udp: true
+    remote-dns-resolve: true"""
+        if p.get('preshared_key'):
+            res += f"""\n    preshared-key: "{p['preshared_key']}\""""
+        if p.get('mtu'):
+            res += f"""\n    mtu: {p['mtu']}"""
+
+        # AmneziaWG obfuscation
+        if any(k in awg for k in ('jc', 'jmin', 'jmax', 's1', 's2', 'h1', 'h2', 'h3', 'h4', 'i1')):
+            res += "\n    amnezia-wg-option:"
+            for k in ('jc', 'jmin', 'jmax', 's1', 's2', 'h1', 'h2', 'h3', 'h4'):
+                if k in awg:
+                    res += f"""\n      {k}: {awg[k]}"""
+            if 'i1' in awg:
+                res += f"""\n      i1: '{awg['i1']}'"""
+        return res
+
+    elif ptype == 'openvpn':
+        res = f"""  - name: "{name}"
+    type: openvpn
+    server: {server}
+    port: {port}
+    proto: {p.get('proto', 'udp')}"""
+        if p.get('username'):
+            res += f"""\n    username: "{p['username']}\""""
+        if p.get('password'):
+            res += f"""\n    password: "{p['password']}\""""
+        if p.get('cipher'):
+            res += f"""\n    cipher: {p['cipher']}"""
+        if p.get('auth'):
+            res += f"""\n    auth: {p['auth']}"""
+        if p.get('key_direction') is not None:
+            res += f"""\n    key-direction: {p['key_direction']}"""
+        if p.get('comp_lzo') is not None:
+            res += f"""\n    comp-lzo: "{str(p['comp_lzo']).lower()}\""""
+        if p.get('mtu'):
+            res += f"""\n    mtu: {p['mtu']}"""
+
+        def format_pem(pem: str, key_name: str) -> str:
+            lines = ['      ' + l for l in pem.splitlines()]
+            return f"\n    {key_name}: |\n" + '\n'.join(lines)
+
+        for pem_key, yaml_key in [('ca', 'ca'), ('cert', 'cert'), ('key', 'key'), ('tls_auth', 'tls-auth'), ('tls_crypt', 'tls-crypt')]:
+            if p.get(pem_key):
+                res += format_pem(p[pem_key], yaml_key)
+        return res
+
+    elif ptype == 'vless':
+        res = f"""  - name: "{name}"
+    type: vless
+    server: {server}
+    port: {port}
+    uuid: {p.get('uuid')}
+    udp: true"""
+        if p.get('flow'):
+            res += f"""\n    flow: {p['flow']}"""
+        if p.get('tls'):
+            res += f"""\n    tls: true"""
+        if p.get('servername'):
+            res += f"""\n    servername: {p['servername']}"""
+        if p.get('fingerprint'):
+            res += f"""\n    fingerprint: "{p['fingerprint']}\""""
+        if p.get('client_fingerprint'):
+            res += f"""\n    client-fingerprint: {p['client_fingerprint']}"""
+        if p.get('skip_cert_verify'):
+            res += f"""\n    skip-cert-verify: true"""
+
+        if p.get('alpn'):
+            alpn_items = ', '.join([f'"{a}"' for a in p['alpn']])
+            res += f"""\n    alpn: [{alpn_items}]"""
+
+        if p.get('reality_opts'):
+            res += f"""\n    reality-opts:\n      public-key: {p['reality_opts']['public_key']}"""
+            if p['reality_opts'].get('short_id'):
+                res += f"""\n      short-id: {p['reality_opts']['short_id']}"""
+            if p['reality_opts'].get('spider_x'):
+                res += f"""\n      spider-x: {p['reality_opts']['spider_x']}"""
+
+        if p.get('network'):
+            res += f"""\n    network: {p['network']}"""
+            if p['network'] == 'ws' and p.get('ws_opts'):
+                res += f"""\n    ws-opts:\n      path: "{p['ws_opts'].get('path', '/')}\""""
+                if p['ws_opts'].get('headers'):
+                    res += f"""\n      headers:\n        Host: "{p['ws_opts']['headers'].get('Host', '')}\""""
+            elif p['network'] == 'grpc' and p.get('grpc_opts'):
+                res += f"""\n    grpc-opts:\n      grpc-service-name: "{p['grpc_opts'].get('grpc_service_name', '')}\""""
+            elif p['network'] == 'xhttp' and p.get('xhttp_opts'):
+                xo = p['xhttp_opts']
+                res += f"""\n    xhttp-opts:"""
+                if xo.get('path'):
+                    res += f"""\n      path: "{xo['path']}\""""
+                if xo.get('host'):
+                    res += f"""\n      host: "{xo['host']}\""""
+                if xo.get('mode'):
+                    res += f"""\n      mode: {xo['mode']}"""
+                if xo.get('x_padding_bytes'):
+                    res += f"""\n      x-padding-bytes: "{xo['x_padding_bytes']}\""""
+            elif p['network'] in ('http', 'h2') and p.get('http_opts'):
+                ho = p['http_opts']
+                p_path = ho.get('path', ['/'])[0]
+                res += f"""\n    http-opts:\n      path: ["{p_path}"]"""
+                if ho.get('headers') and ho['headers'].get('Host'):
+                    h_host = ho['headers']['Host'][0]
+                    res += f"""\n      headers:\n        Host: ["{h_host}"]"""
+
+        if p.get('encryption'):
+            res += f"""\n    encryption: "{p['encryption']}\""""
+
+        if p.get('packet_encoding'):
+            res += f"""\n    packet-encoding: {p['packet_encoding']}"""
+
+        return res
+
+    elif ptype == 'vmess':
+        res = f"""  - name: "{name}"
+    type: vmess
+    server: {server}
+    port: {port}
+    uuid: {p.get('uuid')}
+    alterId: {p.get('alter_id', 0)}
+    cipher: {p.get('cipher', 'auto')}
+    udp: true"""
+        if p.get('tls'):
+            res += f"""\n    tls: true"""
+        if p.get('servername'):
+            res += f"""\n    servername: {p['servername']}"""
+        if p.get('fingerprint'):
+            res += f"""\n    fingerprint: "{p['fingerprint']}\""""
+        if p.get('client_fingerprint'):
+            res += f"""\n    client-fingerprint: {p['client_fingerprint']}"""
+        if p.get('skip_cert_verify'):
+            res += f"""\n    skip-cert-verify: true"""
+
+        if p.get('network'):
+            res += f"""\n    network: {p['network']}"""
+            if p['network'] == 'ws' and p.get('ws_opts'):
+                res += f"""\n    ws-opts:\n      path: "{p['ws_opts'].get('path', '/')}\""""
+                if p['ws_opts'].get('headers'):
+                    res += f"""\n      headers:\n        Host: "{p['ws_opts']['headers'].get('Host', '')}\""""
+            elif p['network'] == 'grpc' and p.get('grpc_opts'):
+                res += f"""\n    grpc-opts:\n      grpc-service-name: "{p['grpc_opts'].get('grpc_service_name', '')}\""""
+            elif p['network'] == 'xhttp' and p.get('xhttp_opts'):
+                xo = p['xhttp_opts']
+                res += f"""\n    xhttp-opts:"""
+                if xo.get('path'):
+                    res += f"""\n      path: "{xo['path']}\""""
+                if xo.get('host'):
+                    res += f"""\n      host: "{xo['host']}\""""
+                if xo.get('mode'):
+                    res += f"""\n      mode: {xo['mode']}"""
+                if xo.get('x_padding_bytes'):
+                    res += f"""\n      x-padding-bytes: "{xo['x_padding_bytes']}\""""
+
+        if p.get('packet_encoding'):
+            res += f"""\n    packet-encoding: {p['packet_encoding']}"""
+
+        return res
+
+    elif ptype == 'trojan':
+        res = f"""  - name: "{name}"
+    type: trojan
+    server: {server}
+    port: {port}
+    password: {p.get('password')}
+    udp: true"""
+        if p.get('sni'):
+            res += f"""\n    sni: {p['sni']}"""
+        if p.get('skip_cert_verify'):
+            res += f"""\n    skip-cert-verify: true"""
+        if p.get('fingerprint'):
+            res += f"""\n    fingerprint: "{p['fingerprint']}\""""
+        if p.get('client_fingerprint'):
+            res += f"""\n    client-fingerprint: {p['client_fingerprint']}"""
+        if p.get('alpn'):
+            alpn_items = ', '.join([f'"{a}"' for a in p['alpn']])
+            res += f"""\n    alpn: [{alpn_items}]"""
+
+        if p.get('network'):
+            res += f"""\n    network: {p['network']}"""
+            if p['network'] == 'ws' and p.get('ws_opts'):
+                res += f"""\n    ws-opts:\n      path: "{p['ws_opts'].get('path', '/')}\""""
+                if p['ws_opts'].get('headers'):
+                    res += f"""\n      headers:\n        Host: "{p['ws_opts']['headers'].get('Host', '')}\""""
+            elif p['network'] == 'grpc' and p.get('grpc_opts'):
+                res += f"""\n    grpc-opts:\n      grpc-service-name: "{p['grpc_opts'].get('grpc_service_name', '')}\""""
+            elif p['network'] == 'xhttp' and p.get('xhttp_opts'):
+                xo = p['xhttp_opts']
+                res += f"""\n    xhttp-opts:"""
+                if xo.get('path'):
+                    res += f"""\n      path: "{xo['path']}\""""
+                if xo.get('host'):
+                    res += f"""\n      host: "{xo['host']}\""""
+                if xo.get('mode'):
+                    res += f"""\n      mode: {xo['mode']}"""
+                if xo.get('x_padding_bytes'):
+                    res += f"""\n      x-padding-bytes: "{xo['x_padding_bytes']}\""""
+
+        return res
+
+    elif ptype == 'ss':
+        res = f"""  - name: "{name}"
+    type: ss
+    server: {server}
+    port: {port}
+    cipher: {p.get('cipher')}
+    password: "{p.get('password')}"
+    udp: true"""
+        if p.get('plugin'):
+            res += f"""\n    plugin: {p['plugin']}"""
+            if p.get('plugin_opts'):
+                res += f"""\n    plugin-opts:"""
+                for k, v in p['plugin_opts'].items():
+                    res += f"""\n      {k}: {v}"""
+        return res
+
+    elif ptype == 'hysteria2':
+        res = f"""  - name: "{name}"
+    type: hysteria2
+    server: {server}
+    port: {port}
+    password: {p.get('password')}"""
+        if p.get('sni'):
+            res += f"""\n    sni: {p['sni']}"""
+        if p.get('skip_cert_verify'):
+            res += f"""\n    skip-cert-verify: true"""
+        if p.get('obfs'):
+            res += f"""\n    obfs: {p['obfs']}"""
+            if p.get('obfs_password'):
+                res += f"""\n    obfs-password: {p['obfs_password']}"""
+        return res
+
+    elif ptype == 'tuic':
+        alpn_str = ', '.join([f'"{a}"' for a in p.get('alpn', ['h3'])])
+        res = f"""  - name: "{name}"
+    type: tuic
+    server: {server}
+    port: {port}
+    uuid: {p.get('uuid')}
+    password: {p.get('password')}"""
+        if p.get('sni'):
+            res += f"""\n    sni: {p['sni']}"""
+        res += f"""\n    alpn: [{alpn_str}]"""
+        if p.get('congestion_controller'):
+            res += f"""\n    congestion-controller: {p['congestion_controller']}"""
+        if p.get('udp_relay_mode'):
+            res += f"""\n    udp-relay-mode: {p['udp_relay_mode']}"""
+        return res
+
+    return f"# Unsupported type: {ptype}"
+
+# --- Clash Meta YAML Generator ---
+def generate_clash_yaml(
+    raw_proxies: List[Dict[str, Any]],
+    enable_iran: bool = True,
+    dns_mode: str = "redir-host-proxy",
+    main_dns: str = "https://my.ublockdns.com/b6xylfcw",
+    proxy_server_dns: str = "1.1.1.1, 8.8.8.8",
+    bootstrap_dns: str = "1.1.1.1, 1.0.0.1",
+    direct_dns: str = "system"
+) -> str:
+    name_counts = {}
+    proxies = []
+
+    for p in raw_proxies:
+        base_name = detect_country_and_name(p.get('name', ''), f"{p.get('server')}:{p.get('port')}")
+        if base_name in name_counts:
+            name_counts[base_name] += 1
+            node_name = f"{base_name} {name_counts[base_name]}"
+        else:
+            name_counts[base_name] = 1
+            node_name = base_name
+
+        p_copy = dict(p)
+        p_copy['name'] = node_name
+        proxies.append(p_copy)
+
+    proxies_yaml = "\n\n".join([serialize_proxy_to_clash(p) for p in proxies])
+    proxy_names = [p['name'] for p in proxies]
+    group_items = "\n".join([f'      - "{n}"' for n in proxy_names])
+
+    # Proxy server DNS items
+    proxy_server_items = "\n".join([f"    - {d.strip()}" for d in proxy_server_dns.split(',') if d.strip()])
+    # Bootstrap DNS items
+    bootstrap_items = "\n".join([f"    - {d.strip()}" for d in bootstrap_dns.split(',') if d.strip()])
+    # Direct DNS items
+    direct_items = "\n".join([f"    - {d.strip()}" for d in direct_dns.split(',') if d.strip()])
+
+    # Main DNS handling
+    main_list = [d.strip() for d in main_dns.split(',') if d.strip()]
+    if not main_list:
+        main_list = ["https://my.ublockdns.com/b6xylfcw"]
+
+    if dns_mode == "redir-host-proxy":
+        main_dns_formatted = "\n".join([f"    - '{d}'" if '#' in d else f"    - '{d}#PROXY'" for d in main_list])
+    else:
+        main_dns_formatted = "\n".join([f"    - {d}" for d in main_list])
+
+    if dns_mode == "fake-ip":
+        dns_block = f"""dns:
+  enable: true
+  respect-rules: true
+  ipv6: false
+  prefer-h3: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+
+  # Bootstrap: resolve DoH hostnames using system IP DNS
+  default-nameserver:
+{bootstrap_items}
+
+  # Upstream encrypted DNS queries
+  nameserver:
+{main_dns_formatted}
+
+  # Proxy server domain resolution (avoids chicken-and-egg lockups)
+  proxy-server-nameserver:
+{proxy_server_items}
+
+  # Direct traffic uses local device DNS
+  direct-nameserver:
+{direct_items}
+
+  # Split-DNS: Ensure Iranian domestic domains resolve via direct DNS
+  nameserver-policy:
+    '+.ir':
+      - system
+
+  fake-ip-filter:
+    - '*.lan'
+    - '*.local'
+    - 'localhost'
+    - '*.msftconnecttest.com'
+    - '*.msftncsi.com'
+    - '*.msidentity.com'
+    - 'captive.apple.com'
+    - '*.push.apple.com'
+    - 'stun.*'
+    - '+.stun.*.*'
+    - '+.stun.*.*.*'
+    - '+.stun.*.*.*.*'
+    - '+.stun.*.*.*.*.*'
+    - 'speedtest.net'"""
+    elif dns_mode == "redir-host-proxy":
+        dns_block = f"""dns:
+  enable: true
+  respect-rules: true
+  ipv6: false
+  prefer-h3: false
+  enhanced-mode: redir-host
+
+  # Bootstrap: resolve DoH hostnames using system IP DNS
+  default-nameserver:
+{bootstrap_items}
+
+  # All international DNS queries routed through the PROXY tunnel
+  nameserver:
+{main_dns_formatted}
+
+  # Proxy server domain resolution (avoids chicken-and-egg lockups)
+  proxy-server-nameserver:
+{proxy_server_items}
+
+  # Direct traffic uses local device DNS
+  direct-nameserver:
+{direct_items}
+
+  # Split-DNS: Ensure Iranian domestic domains resolve via direct DNS
+  nameserver-policy:
+    '+.ir':
+      - system"""
+    else:
+        dns_block = f"""dns:
+  enable: true
+  respect-rules: true
+  ipv6: false
+  prefer-h3: false
+  enhanced-mode: redir-host
+
+  # Bootstrap: resolve DoH hostnames using system IP DNS
+  default-nameserver:
+{bootstrap_items}
+
+  # Upstream encrypted DNS queries
+  nameserver:
+{main_dns_formatted}
+
+  # Proxy server domain resolution
+  proxy-server-nameserver:
+{proxy_server_items}
+
+  # Direct traffic uses local device DNS
+  direct-nameserver:
+{direct_items}
+
+  # Split-DNS: Ensure Iranian domestic domains resolve via direct DNS
+  nameserver-policy:
+    '+.ir':
+      - system"""
+
+    rule_providers_yaml = ""
+    rules_yaml = ""
+
+    if enable_iran:
+        rule_providers_yaml = """rule-providers:
+  ads-persian:
+    type: http
+    behavior: domain
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/ads.yaml
+    path: ./ruleset/ads-persian.yaml
+    interval: 86400
+  ads-all:
+    type: http
+    behavior: domain
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/category-ads-all.yaml
+    path: ./ruleset/category-ads-all.yaml
+    interval: 86400
+  malware:
+    type: http
+    behavior: domain
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/malware.yaml
+    path: ./ruleset/malware.yaml
+    interval: 86400
+  phishing:
+    type: http
+    behavior: domain
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/phishing.yaml
+    path: ./ruleset/phishing.yaml
+    interval: 86400
+  cryptominers:
+    type: http
+    behavior: domain
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/cryptominers.yaml
+    path: ./ruleset/cryptominers.yaml
+    interval: 86400
+  apps:
+    type: http
+    behavior: classical
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/apps.yaml
+    path: ./ruleset/apps.yaml
+    interval: 86400
+  ir:
+    type: http
+    behavior: domain
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/ir.yaml
+    path: ./ruleset/ir.yaml
+    interval: 86400
+  arvancloud:
+    type: http
+    behavior: ipcidr
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/arvancloud.yaml
+    path: ./ruleset/arvancloud.yaml
+    interval: 86400
+  derakcloud:
+    type: http
+    behavior: ipcidr
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/derakcloud.yaml
+    path: ./ruleset/derakcloud.yaml
+    interval: 86400
+  iranserver:
+    type: http
+    behavior: ipcidr
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/iranserver.yaml
+    path: ./ruleset/iranserver.yaml
+    interval: 86400
+  parspack:
+    type: http
+    behavior: ipcidr
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/parspack.yaml
+    path: ./ruleset/parspack.yaml
+    interval: 86400
+  ircidr:
+    type: http
+    behavior: ipcidr
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/ircidr.yaml
+    path: ./ruleset/ircidr.yaml
+    interval: 86400
+  irasn:
+    type: http
+    behavior: classical
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/irasn.yaml
+    path: ./ruleset/irasn.yaml
+    interval: 86400"""
+
+        rules_yaml = """rules:
+  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
+  - RULE-SET,ads-persian,REJECT
+  - RULE-SET,ads-all,REJECT
+  - RULE-SET,malware,REJECT
+  - RULE-SET,phishing,REJECT
+  - RULE-SET,cryptominers,REJECT
+  - RULE-SET,apps,DIRECT
+  - RULE-SET,ir,DIRECT
+  - RULE-SET,arvancloud,DIRECT
+  - RULE-SET,derakcloud,DIRECT
+  - RULE-SET,iranserver,DIRECT
+  - RULE-SET,parspack,DIRECT
+  - RULE-SET,ircidr,DIRECT
+  - GEOIP,IR,DIRECT,no-resolve
+  - RULE-SET,irasn,DIRECT
+  - MATCH,PROXY"""
+    else:
+        rules_yaml = """rules:
+  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
+  - MATCH,PROXY"""
+
+    auto_group_yaml = ""
+    if len(proxies) > 1:
+        auto_group_yaml = f"""
+  - name: "AUTO"
+    type: url-test
+    url: http://cp.cloudflare.com/generate_204
+    interval: 300
+    tolerance: 50
+    proxies:
+{group_items}"""
+
+    output = f"""# Universal Clash / Mihomo Configuration
+# Generated with Iran routing + Ad blocking: {'Enabled' if enable_iran else 'Disabled'}
+# DNS Resolution Mode: {dns_mode}
+
+mixed-port: 7890
+allow-lan: false
+bind-address: '*'
+mode: rule
+log-level: info
+unified-delay: true
+tcp-concurrent: true
+ipv6: false
+
+{dns_block}
+
+profile:
+  store-selected: true
+  store-fake-ip: {str(dns_mode == 'fake-ip').lower()}
+
+proxies:
+{proxies_yaml}
+
+proxy-groups:
+  - name: "PROXY"
+    type: select
+    proxies:
+{group_items}
+      - DIRECT{auto_group_yaml}
+
+{rule_providers_yaml + chr(10) + chr(10) if rule_providers_yaml else ''}{rules_yaml}
+"""
+    return output
+
+def main():
+    parser = argparse.ArgumentParser(description="Universal Proxy Converter to Clash Meta (Mihomo Core). Supports WireGuard, OpenVPN, VLESS, VMess, Trojan, SS, Hy2, TUIC.")
+    parser.add_argument("-i", "--input", required=True, help="Path to config file (.conf, .ovpn, .txt), proxy links file, or directory")
+    parser.add_argument("-o", "--output", default="clash_config.yaml", help="Output YAML file path (default: clash_config.yaml)")
+    parser.add_argument("--no-iran", action="store_true", help="Disable Iran routing & Adblock rules")
+    parser.add_argument("--dns-mode", choices=['fake-ip', 'redir-host-proxy', 'redir-host-direct'], default="redir-host-proxy", help="DNS mode: redir-host-proxy (default, tunnel-routed DoH), fake-ip (zero-leak remote DNS), redir-host-direct")
+    parser.add_argument("--dns", default="https://my.ublockdns.com/b6xylfcw", help="Main DNS URL or comma-separated list")
+    parser.add_argument("--proxy-dns", default="1.1.1.1, 8.8.8.8", help="Proxy server DNS for resolving proxy endpoints")
+    parser.add_argument("--bootstrap", default="1.1.1.1, 1.0.0.1", help="Bootstrap DNS servers")
+    parser.add_argument("--direct-dns", default="system", help="Direct DNS server for domestic Iranian traffic")
+
+    args = parser.parse_args()
+
+    contents = []
+    if os.path.isfile(args.input):
+        with open(args.input, 'r', encoding='utf-8') as f:
+            base = os.path.basename(args.input)
+            contents.append(f"#{base}\n" + f.read())
+    elif os.path.isdir(args.input):
+        for fname in os.listdir(args.input):
+            if fname.endswith(('.conf', '.ovpn', '.txt')):
+                fpath = os.path.join(args.input, fname)
+                with open(fpath, 'r', encoding='utf-8') as f:
+                    contents.append(f"#{fname}\n" + f.read())
+
+    if not contents:
+        print("Error: No valid configuration files found.", file=sys.stderr)
+        sys.exit(1)
+
+    all_proxies = []
+    for c in contents:
+        all_proxies.extend(parse_universal_content(c))
+
+    if not all_proxies:
+        print("Error: No valid proxies found in input files.", file=sys.stderr)
+        sys.exit(1)
+
+    print(f"Loaded {len(all_proxies)} proxy node(s).")
+    for idx, p in enumerate(all_proxies):
+        print(f"  [{idx+1}] {p.get('type', 'proxy').upper()}: {p.get('name', 'node')} ({p.get('server')}:{p.get('port')})")
+
+    yaml_res = generate_clash_yaml(
+        all_proxies,
+        enable_iran=not args.no_iran,
+        dns_mode=args.dns_mode,
+        main_dns=args.dns,
+        proxy_server_dns=args.proxy_dns,
+        bootstrap_dns=args.bootstrap,
+        direct_dns=args.direct_dns
+    )
+
+    with open(args.output, 'w', encoding='utf-8') as f:
+        f.write(yaml_res)
+
+    print(f"\nSuccessfully generated Clash Meta config: {args.output}")
+
+if __name__ == '__main__':
+    main()
