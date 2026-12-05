@@ -528,6 +528,8 @@ def parse_vless(link: str) -> Optional[Dict[str, Any]]:
         alpn = qs.get('alpn', [''])[0]
         encryption = qs.get('encryption', [''])[0]
         pin_sha256 = (qs.get('pinSHA256', ['']) or qs.get('pcs', ['']))[0]
+        name_cert_verify = qs.get('vcn', [''])[0]
+        ech_config = qs.get('ech', [''])[0]
 
         extra_obj = {}
         extra_raw = qs.get('extra', [''])[0]
@@ -560,6 +562,10 @@ def parse_vless(link: str) -> Optional[Dict[str, Any]]:
                 proxy['client_fingerprint'] = fp
             if pin_sha256:
                 proxy['fingerprint'] = pin_sha256
+            if name_cert_verify:
+                proxy['name_cert_verify'] = name_cert_verify
+            if ech_config:
+                proxy['ech_opts'] = {'enable': True, 'config': ech_config}
 
         if security == 'reality':
             proxy['reality_opts'] = {'public_key': pbk}
@@ -574,9 +580,11 @@ def parse_vless(link: str) -> Optional[Dict[str, Any]]:
         if qs.get('allowInsecure', ['0'])[0] in ('1', 'true') or qs.get('insecure', ['0'])[0] in ('1', 'true'):
             proxy['skip_cert_verify'] = True
 
-        if network == 'ws':
+        if network in ('ws', 'httpupgrade'):
             proxy['network'] = 'ws'
             proxy['ws_opts'] = {'path': path or '/'}
+            if network == 'httpupgrade':
+                proxy['ws_opts']['v2ray_http_upgrade'] = True
             if host:
                 proxy['ws_opts']['headers'] = {'Host': host}
         elif network == 'grpc':
@@ -648,9 +656,11 @@ def parse_vmess(link: str) -> Optional[Dict[str, Any]]:
             if data.get('fp'):
                 proxy['client_fingerprint'] = data['fp']
 
-        if net == 'ws':
+        if net in ('ws', 'httpupgrade'):
             proxy['network'] = 'ws'
             proxy['ws_opts'] = {'path': data.get('path', '/')}
+            if net == 'httpupgrade':
+                proxy['ws_opts']['v2ray_http_upgrade'] = True
             if data.get('host'):
                 proxy['ws_opts']['headers'] = {'Host': data['host']}
         elif net == 'grpc':
@@ -693,6 +703,8 @@ def parse_trojan(link: str) -> Optional[Dict[str, Any]]:
         service_name = (qs.get('serviceName', ['']) or qs.get('service_name', ['']))[0]
         fp = qs.get('fp', [''])[0]
         pin_sha256 = (qs.get('pinSHA256', ['']) or qs.get('pcs', ['']))[0]
+        name_cert_verify = qs.get('vcn', [''])[0]
+        ech_config = qs.get('ech', [''])[0]
         alpn = qs.get('alpn', [''])[0]
         allow_insecure = qs.get('allowInsecure', ['0'])[0] in ('1', 'true') or qs.get('insecure', ['0'])[0] in ('1', 'true')
 
@@ -710,14 +722,20 @@ def parse_trojan(link: str) -> Optional[Dict[str, Any]]:
             proxy['client_fingerprint'] = fp
         if pin_sha256:
             proxy['fingerprint'] = pin_sha256
+        if name_cert_verify:
+            proxy['name_cert_verify'] = name_cert_verify
+        if ech_config:
+            proxy['ech_opts'] = {'enable': True, 'config': ech_config}
         if alpn:
             proxy['alpn'] = [a.strip() for a in alpn.split(',') if a.strip()]
         if allow_insecure:
             proxy['skip_cert_verify'] = True
 
-        if network == 'ws':
+        if network in ('ws', 'httpupgrade'):
             proxy['network'] = 'ws'
             proxy['ws_opts'] = {'path': path or '/'}
+            if network == 'httpupgrade':
+                proxy['ws_opts']['v2ray_http_upgrade'] = True
             if host:
                 proxy['ws_opts']['headers'] = {'Host': host}
         elif network == 'grpc':
@@ -881,9 +899,21 @@ def normalize_json_proxy(item: Dict[str, Any], fallback_name: str = "") -> Optio
     vnext_user = users_list[0] if isinstance(users_list, list) and users_list else {}
     srv_list = settings.get('servers') or []
     srv_obj = srv_list[0] if isinstance(srv_list, list) and srv_list else {}
+    wg_peers = settings.get('peers') or []
+    wg_peer = wg_peers[0] if isinstance(wg_peers, list) and wg_peers else {}
+    wg_server = ''
+    wg_port = 51820
+    if wg_peer.get('endpoint'):
+        ep = str(wg_peer['endpoint'])
+        if ':' in ep:
+            h_part, p_part = ep.rsplit(':', 1)
+            wg_server = h_part.strip('[]')
+            wg_port = int(p_part) if p_part.isdigit() else 51820
+        else:
+            wg_server = ep
 
-    server = item.get('server') or item.get('add') or item.get('hostname') or vnext.get('address') or srv_obj.get('address') or settings.get('address') or ''
-    port = int(item.get('server_port') or item.get('port') or vnext.get('port') or srv_obj.get('port') or settings.get('port') or 443)
+    server = item.get('server') or item.get('add') or item.get('hostname') or vnext.get('address') or srv_obj.get('address') or wg_server or (settings.get('address') if raw_type != 'wireguard' else '') or ''
+    port = int(item.get('server_port') or item.get('port') or vnext.get('port') or srv_obj.get('port') or settings.get('port') or (wg_port if wg_server else 0) or 443)
     if not server:
         return None
 
@@ -892,9 +922,10 @@ def normalize_json_proxy(item: Dict[str, Any], fallback_name: str = "") -> Optio
     reality_settings = stream.get('realitySettings') or item.get('realitySettings') or {}
     xhttp_raw = stream.get('xhttpSettings') or stream.get('xHTTPSettings') or item.get('xhttpSettings') or item.get('xHTTPSettings') or {}
     ws_raw = stream.get('wsSettings') or item.get('wsSettings') or {}
+    httpupgrade_raw = stream.get('httpupgradeSettings') or item.get('httpupgradeSettings') or {}
     grpc_raw = stream.get('grpcSettings') or item.get('grpcSettings') or {}
     http_raw = stream.get('httpSettings') or item.get('httpSettings') or {}
-    trans = item.get('transport') or xhttp_raw or ws_raw or grpc_raw or http_raw or {}
+    trans = item.get('transport') or xhttp_raw or httpupgrade_raw or ws_raw or grpc_raw or http_raw or {}
 
     raw_tag = item.get('tag') if item.get('tag') and item.get('tag') != 'proxy' else ''
     name = item.get('name') or item.get('remarks') or item.get('ps') or raw_tag or fallback_name or item.get('tag') or f"{raw_type.upper()} {server}:{port}"
@@ -904,8 +935,10 @@ def normalize_json_proxy(item: Dict[str, Any], fallback_name: str = "") -> Optio
     is_tls = item.get('tls') is True or security in ('tls', 'reality')
 
     resolved_sni = item.get('servername') or item.get('sni') or tls_settings.get('serverName') or reality_settings.get('serverName') or trans.get('host') or item.get('host') or server
+    resolved_ncv = item.get('nameCertVerify') or item.get('name-cert-verify') or tls_settings.get('verifyPeerCertByName') or ''
     resolved_client_fp = item.get('client_fingerprint') or item.get('clientFingerprint') or item.get('fp') or tls_settings.get('fingerprint') or reality_settings.get('fingerprint') or ''
     resolved_cert_fp = item.get('pinSHA256') or item.get('pcs') or tls_settings.get('pinnedPeerCertSha256') or item.get('pinnedPeerCertSha256') or (item.get('fingerprint') if item.get('tls') is True else '') or ''
+    resolved_ech_cfg = (item.get('ech_opts') or item.get('echOpts') or {}).get('config') or tls_settings.get('echConfigList') or item.get('echConfigList') or ''
     resolved_alpn = item.get('alpn') or tls_settings.get('alpn')
     skip_cert_verify = bool(item.get('skipCertVerify') or item.get('skip_cert_verify') or tls_settings.get('allowInsecure'))
 
@@ -929,10 +962,14 @@ def normalize_json_proxy(item: Dict[str, Any], fallback_name: str = "") -> Optio
         if is_tls:
             proxy['tls'] = True
             proxy['servername'] = resolved_sni
+            if resolved_ncv:
+                proxy['name_cert_verify'] = resolved_ncv
             if resolved_client_fp:
                 proxy['client_fingerprint'] = resolved_client_fp
             if resolved_cert_fp:
                 proxy['fingerprint'] = resolved_cert_fp
+            if resolved_ech_cfg:
+                proxy['ech_opts'] = {'enable': True, 'config': resolved_ech_cfg}
             if skip_cert_verify:
                 proxy['skip_cert_verify'] = True
         if item.get('reality_opts') or item.get('realityOpts') or security == 'reality':
@@ -960,9 +997,11 @@ def normalize_json_proxy(item: Dict[str, Any], fallback_name: str = "") -> Optio
             )
             if is_tls and 'alpn' not in proxy:
                 proxy['alpn'] = ['h2']
-        elif net == 'ws':
+        elif net in ('ws', 'httpupgrade'):
             proxy['network'] = 'ws'
             proxy['ws_opts'] = {'path': trans.get('path') or item.get('path') or '/'}
+            if net == 'httpupgrade':
+                proxy['ws_opts']['v2ray_http_upgrade'] = True
             ws_host = trans.get('host') or (trans.get('headers') or {}).get('Host') or item.get('host')
             if ws_host:
                 proxy['ws_opts']['headers'] = {'Host': ws_host}
@@ -994,17 +1033,23 @@ def normalize_json_proxy(item: Dict[str, Any], fallback_name: str = "") -> Optio
         if is_tls:
             proxy['tls'] = True
             proxy['servername'] = resolved_sni
+            if resolved_ncv:
+                proxy['name_cert_verify'] = resolved_ncv
             if resolved_client_fp:
                 proxy['client_fingerprint'] = resolved_client_fp
             if resolved_cert_fp:
                 proxy['fingerprint'] = resolved_cert_fp
+            if resolved_ech_cfg:
+                proxy['ech_opts'] = {'enable': True, 'config': resolved_ech_cfg}
             if skip_cert_verify:
                 proxy['skip_cert_verify'] = True
         if resolved_alpn:
             proxy['alpn'] = resolved_alpn if isinstance(resolved_alpn, list) else [resolved_alpn]
-        if net == 'ws':
+        if net in ('ws', 'httpupgrade'):
             proxy['network'] = 'ws'
             proxy['ws_opts'] = {'path': trans.get('path') or item.get('path') or '/'}
+            if net == 'httpupgrade':
+                proxy['ws_opts']['v2ray_http_upgrade'] = True
             ws_host = trans.get('host') or (trans.get('headers') or {}).get('Host') or item.get('host')
             if ws_host:
                 proxy['ws_opts']['headers'] = {'Host': ws_host}
@@ -1036,17 +1081,23 @@ def normalize_json_proxy(item: Dict[str, Any], fallback_name: str = "") -> Optio
             'udp': item.get('udp', True) is not False
         }
         proxy['sni'] = resolved_sni
+        if resolved_ncv:
+            proxy['name_cert_verify'] = resolved_ncv
         if resolved_client_fp:
             proxy['client_fingerprint'] = resolved_client_fp
         if resolved_cert_fp:
             proxy['fingerprint'] = resolved_cert_fp
+        if resolved_ech_cfg:
+            proxy['ech_opts'] = {'enable': True, 'config': resolved_ech_cfg}
         if skip_cert_verify:
             proxy['skip_cert_verify'] = True
         if resolved_alpn:
             proxy['alpn'] = resolved_alpn if isinstance(resolved_alpn, list) else [resolved_alpn]
-        if net == 'ws':
+        if net in ('ws', 'httpupgrade'):
             proxy['network'] = 'ws'
             proxy['ws_opts'] = {'path': trans.get('path') or item.get('path') or '/'}
+            if net == 'httpupgrade':
+                proxy['ws_opts']['v2ray_http_upgrade'] = True
             ws_host = trans.get('host') or (trans.get('headers') or {}).get('Host') or item.get('host')
             if ws_host:
                 proxy['ws_opts']['headers'] = {'Host': ws_host}
@@ -1055,7 +1106,92 @@ def normalize_json_proxy(item: Dict[str, Any], fallback_name: str = "") -> Optio
             proxy['grpc_opts'] = {'grpc_service_name': trans.get('service_name') or trans.get('serviceName') or item.get('serviceName', '')}
         return proxy
 
+    if raw_type in ('shadowsocks', 'ss'):
+        password = item.get('password') or srv_obj.get('password') or settings.get('password') or ''
+        cipher = item.get('cipher') or item.get('method') or srv_obj.get('method') or settings.get('method') or ''
+        if not password or not cipher:
+            return None
+        return {
+            'type': 'ss',
+            'name': name,
+            'server': server,
+            'port': port,
+            'cipher': cipher,
+            'password': password,
+            'udp': item.get('udp', True) is not False
+        }
+
+    if raw_type in ('hysteria2', 'hysteria'):
+        hy_settings = stream.get('hysteriaSettings') or {}
+        auth = item.get('password') or settings.get('auth') or hy_settings.get('auth') or ''
+        proxy = {
+            'type': 'hysteria2',
+            'name': name,
+            'server': server,
+            'port': port,
+            'password': auth
+        }
+        if resolved_sni and resolved_sni != server:
+            proxy['sni'] = resolved_sni
+        if skip_cert_verify:
+            proxy['skip_cert_verify'] = True
+        return proxy
+
+    if raw_type == 'wireguard':
+        if not settings.get('secretKey') or not wg_peer or not wg_peer.get('publicKey'):
+            return None
+        raw_addr = settings.get('address')
+        addr_val = raw_addr[0] if isinstance(raw_addr, list) and raw_addr else (raw_addr or '10.0.0.2')
+        client_ip = str(addr_val).split('/')[0].strip()
+        return {
+            'type': 'wireguard',
+            'name': name,
+            'server': server,
+            'port': port,
+            'ip': client_ip,
+            'private_key': settings['secretKey'],
+            'public_key': wg_peer['publicKey'],
+            'preshared_key': wg_peer.get('preSharedKey') or None,
+            'reserved': settings.get('reserved') or None,
+            'mtu': settings.get('mtu') or 1420
+        }
+
+    if raw_type in ('socks', 'socks5', 'http'):
+        srv_users = srv_obj.get('users') or []
+        srv_user = srv_users[0] if isinstance(srv_users, list) and srv_users else {}
+        return {
+            'type': 'http' if raw_type == 'http' else 'socks5',
+            'name': name,
+            'server': server,
+            'port': port,
+            'username': item.get('username') or srv_user.get('user') or '',
+            'password': item.get('password') or srv_user.get('pass') or '',
+            'tls': True if is_tls else False
+        }
+
     return None
+
+
+def _extract_json_proxies(node: Any, fallback_name: str = "") -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    if isinstance(node, list):
+        for el in node:
+            out.extend(_extract_json_proxies(el, fallback_name))
+        return out
+    if isinstance(node, dict):
+        if isinstance(node.get('outbounds'), list):
+            item_name = node.get('remarks') or node.get('name') or fallback_name
+            for ob in node['outbounds']:
+                if isinstance(ob, dict):
+                    norm = normalize_json_proxy(ob, item_name)
+                    if norm:
+                        out.append(norm)
+            return out
+        norm = normalize_json_proxy(node, fallback_name)
+        if norm:
+            out.append(norm)
+    return out
+
 
 # --- Universal Ingestion ---
 def parse_universal_content(text: str) -> List[Dict[str, Any]]:
@@ -1063,15 +1199,13 @@ def parse_universal_content(text: str) -> List[Dict[str, Any]]:
     stripped = text.strip()
 
     # JSON input detection
-    if stripped.startswith('{') or stripped.startswith('['):
+    json_candidate = re.sub(r'^(?:#[^\r\n]*[\r\n]+)+', '', stripped).strip()
+    if json_candidate.startswith('{') or json_candidate.startswith('['):
         try:
-            parsed_json = json.loads(stripped)
-            fallback_name = parsed_json.get('remarks', '') if isinstance(parsed_json, dict) else ''
-            items = parsed_json if isinstance(parsed_json, list) else parsed_json.get('outbounds', [parsed_json])
-            for it in items:
-                norm = normalize_json_proxy(it, fallback_name)
-                if norm:
-                    results.append(norm)
+            parsed_json = json.loads(json_candidate)
+            results.extend(_extract_json_proxies(parsed_json))
+            if results or isinstance(parsed_json, list) or (isinstance(parsed_json, dict) and isinstance(parsed_json.get('outbounds'), list)):
+                return results
         except Exception:
             pass
 
@@ -1187,12 +1321,18 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
             res += f"""\n    tls: true"""
         if p.get('servername'):
             res += f"""\n    servername: {p['servername']}"""
+        if p.get('name_cert_verify'):
+            res += f"""\n    name-cert-verify: {p['name_cert_verify']}"""
         if p.get('fingerprint'):
             res += f"""\n    fingerprint: "{p['fingerprint']}\""""
         if p.get('client_fingerprint'):
             res += f"""\n    client-fingerprint: {p['client_fingerprint']}"""
         if p.get('skip_cert_verify'):
             res += f"""\n    skip-cert-verify: true"""
+        if p.get('ech_opts') and p['ech_opts'].get('enable'):
+            res += """\n    ech-opts:\n      enable: true"""
+            if p['ech_opts'].get('config'):
+                res += f"""\n      config: "{p['ech_opts']['config']}\""""
 
         if p.get('alpn'):
             alpn_items = ', '.join([f'"{a}"' for a in p['alpn']])
@@ -1209,6 +1349,8 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
             res += f"""\n    network: {p['network']}"""
             if p['network'] == 'ws' and p.get('ws_opts'):
                 res += f"""\n    ws-opts:\n      path: "{p['ws_opts'].get('path', '/')}\""""
+                if p['ws_opts'].get('v2ray_http_upgrade'):
+                    res += """\n      v2ray-http-upgrade: true"""
                 if p['ws_opts'].get('headers'):
                     res += f"""\n      headers:\n        Host: "{p['ws_opts']['headers'].get('Host', '')}\""""
             elif p['network'] == 'grpc' and p.get('grpc_opts'):
@@ -1244,17 +1386,25 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
             res += f"""\n    tls: true"""
         if p.get('servername'):
             res += f"""\n    servername: {p['servername']}"""
+        if p.get('name_cert_verify'):
+            res += f"""\n    name-cert-verify: {p['name_cert_verify']}"""
         if p.get('fingerprint'):
             res += f"""\n    fingerprint: "{p['fingerprint']}\""""
         if p.get('client_fingerprint'):
             res += f"""\n    client-fingerprint: {p['client_fingerprint']}"""
         if p.get('skip_cert_verify'):
             res += f"""\n    skip-cert-verify: true"""
+        if p.get('ech_opts') and p['ech_opts'].get('enable'):
+            res += """\n    ech-opts:\n      enable: true"""
+            if p['ech_opts'].get('config'):
+                res += f"""\n      config: "{p['ech_opts']['config']}\""""
 
         if p.get('network'):
             res += f"""\n    network: {p['network']}"""
             if p['network'] == 'ws' and p.get('ws_opts'):
                 res += f"""\n    ws-opts:\n      path: "{p['ws_opts'].get('path', '/')}\""""
+                if p['ws_opts'].get('v2ray_http_upgrade'):
+                    res += """\n      v2ray-http-upgrade: true"""
                 if p['ws_opts'].get('headers'):
                     res += f"""\n      headers:\n        Host: "{p['ws_opts']['headers'].get('Host', '')}\""""
             elif p['network'] == 'grpc' and p.get('grpc_opts'):
@@ -1276,12 +1426,18 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
     udp: true"""
         if p.get('sni'):
             res += f"""\n    sni: {p['sni']}"""
+        if p.get('name_cert_verify'):
+            res += f"""\n    name-cert-verify: {p['name_cert_verify']}"""
         if p.get('skip_cert_verify'):
             res += f"""\n    skip-cert-verify: true"""
         if p.get('fingerprint'):
             res += f"""\n    fingerprint: "{p['fingerprint']}\""""
         if p.get('client_fingerprint'):
             res += f"""\n    client-fingerprint: {p['client_fingerprint']}"""
+        if p.get('ech_opts') and p['ech_opts'].get('enable'):
+            res += """\n    ech-opts:\n      enable: true"""
+            if p['ech_opts'].get('config'):
+                res += f"""\n      config: "{p['ech_opts']['config']}\""""
         if p.get('alpn'):
             alpn_items = ', '.join([f'"{a}"' for a in p['alpn']])
             res += f"""\n    alpn: [{alpn_items}]"""
@@ -1290,6 +1446,8 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
             res += f"""\n    network: {p['network']}"""
             if p['network'] == 'ws' and p.get('ws_opts'):
                 res += f"""\n    ws-opts:\n      path: "{p['ws_opts'].get('path', '/')}\""""
+                if p['ws_opts'].get('v2ray_http_upgrade'):
+                    res += """\n      v2ray-http-upgrade: true"""
                 if p['ws_opts'].get('headers'):
                     res += f"""\n      headers:\n        Host: "{p['ws_opts']['headers'].get('Host', '')}\""""
             elif p['network'] == 'grpc' and p.get('grpc_opts'):
@@ -1346,6 +1504,21 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
             res += f"""\n    congestion-controller: {p['congestion_controller']}"""
         if p.get('udp_relay_mode'):
             res += f"""\n    udp-relay-mode: {p['udp_relay_mode']}"""
+        return res
+
+    elif ptype in ('socks5', 'http'):
+        res = f"""  - name: "{name}"
+    type: {ptype}
+    server: {server}
+    port: {port}"""
+        if p.get('username'):
+            res += f"""\n    username: "{p['username']}\""""
+        if p.get('password'):
+            res += f"""\n    password: "{p['password']}\""""
+        if p.get('tls'):
+            res += """\n    tls: true"""
+        if ptype == 'socks5':
+            res += """\n    udp: true"""
         return res
 
     return f"# Unsupported type: {ptype}"
