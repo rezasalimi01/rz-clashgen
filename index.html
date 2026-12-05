@@ -273,7 +273,37 @@
                 <div class="dpi-accordion-body" id="dpiAccordionBody">
                     <div class="dpi-accordion-inner">
                         <div class="musor1">
-                <div class="settings-card">
+                <div class="settings-card hidden" id="wgClashModeCard">
+                    <div class="settings-group-title">WireGuard Output Mode (Clash)</div>
+                    <div class="radio-group-vertical">
+                        <label class="radio-option-item">
+                          <div class="checkbox modern-radio">
+                            <input type="radio" id="wgModeStandard" name="wgClashMode" value="standard" class="radio" checked/>
+                            <span class="radio-fakeradio"></span>
+                            <span class="option-label">Standard WireGuard (Default — No Amnezia)</span>
+                          </div>
+                        </label>
+                        <label class="radio-option-item">
+                          <div class="checkbox modern-radio">
+                            <input type="radio" id="wgModeAmnezia" name="wgClashMode" value="amnezia" class="radio"/>
+                            <span class="radio-fakeradio"></span>
+                            <span class="option-label">AmneziaWG Obfuscation</span>
+                          </div>
+                        </label>
+                    </div>
+                    <div id="wgPerNodeSection" class="wg-per-node-section hidden">
+                        <div class="wg-per-node-header">
+                            <span class="wg-per-node-title">Per-Node Selection</span>
+                            <div class="wg-bulk-actions">
+                                <button type="button" id="wgAllStandardBtn" class="modern-secondary-btn wg-bulk-btn">All Standard</button>
+                                <button type="button" id="wgAllAmneziaBtn" class="modern-secondary-btn wg-bulk-btn">All AmneziaWG</button>
+                            </div>
+                        </div>
+                        <div id="wgNodesList" class="wg-nodes-list"></div>
+                    </div>
+                </div>
+
+                <div class="settings-card" id="junkPacketSettingsCard">
                     <div class="settings-group-title">Junk Packet Settings</div>
 
                     <label class="modern-checkbox" id="amnezia15-toggle-label">

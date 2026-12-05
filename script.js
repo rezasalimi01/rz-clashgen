@@ -299,6 +299,41 @@ if (typeof document !== 'undefined') {
             });
         });
 
+        // WireGuard Clash Output Mode Radio Buttons
+        document.querySelectorAll('input[name="wgClashMode"]').forEach(radio => {
+            radio.addEventListener('change', () => {
+                const useAmnezia = getById('wgModeAmnezia')?.checked ?? false;
+                const raw = (getById('confInput')?.value || '').trim();
+                const wgNodes = getDetectedWireGuardNodes(raw);
+                wgNodes.forEach((p, idx) => {
+                    wgNodeAmneziaMap[getWgNodeKey(p, idx)] = useAmnezia;
+                });
+                syncDpiVisibilityWithInput();
+            });
+        });
+
+        const wgAllStdBtn = getById('wgAllStandardBtn');
+        if (wgAllStdBtn) {
+            wgAllStdBtn.addEventListener('click', () => {
+                const stdRadio = getById('wgModeStandard');
+                if (stdRadio) stdRadio.checked = true;
+                const wgNodes = getDetectedWireGuardNodes((getById('confInput')?.value || '').trim());
+                wgNodes.forEach((p, idx) => { wgNodeAmneziaMap[getWgNodeKey(p, idx)] = false; });
+                syncDpiVisibilityWithInput();
+            });
+        }
+
+        const wgAllAwgBtn = getById('wgAllAmneziaBtn');
+        if (wgAllAwgBtn) {
+            wgAllAwgBtn.addEventListener('click', () => {
+                const awgRadio = getById('wgModeAmnezia');
+                if (awgRadio) awgRadio.checked = true;
+                const wgNodes = getDetectedWireGuardNodes((getById('confInput')?.value || '').trim());
+                wgNodes.forEach((p, idx) => { wgNodeAmneziaMap[getWgNodeKey(p, idx)] = true; });
+                syncDpiVisibilityWithInput();
+            });
+        }
+
         // Junk Radio Buttons
         document.querySelectorAll('input[name="junk"]').forEach(radio => {
             radio.addEventListener('change', () => {
@@ -663,18 +698,84 @@ function setDpiAccordionOpen(isOpen) {
     header.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
 }
 
-function updateDpiSummaryBadge() {
+let wgNodeAmneziaMap = {};
+
+function getWgNodeKey(p, idx) {
+    return `${idx}|${p.server || ''}|${p.port || ''}|${p.publicKey || ''}`;
+}
+
+function hasNativeAmneziaKeys(p) {
+    const opts = p.amneziaOptions || {};
+    const ifaceOpts = (p.originalCfg && p.originalCfg.interface && p.originalCfg.interface.amneziaOptions) || {};
+    const peerOpts = (p.originalCfg && p.originalCfg.peers && p.originalCfg.peers[0] && p.originalCfg.peers[0].amneziaOptions) || {};
+    const combined = { ...opts, ...peerOpts, ...ifaceOpts };
+    return [...AMNEZIA_KEYS, ...AMNEZIA15_KEYS].some(k => combined[k] !== undefined && combined[k] !== '');
+}
+
+function getDetectedWireGuardNodes(raw) {
+    if (!raw || !(/\[interface\]/i.test(raw) || /"protocol"\s*:\s*"wireguard"/i.test(raw))) {
+        return [];
+    }
+    return parseUniversalConfigs(raw).filter(p => p.type === 'wireguard');
+}
+
+function updateDpiSummaryBadge(anyAmneziaActive = true) {
     const badge = getById('dpiSummaryBadge');
     if (!badge) return;
+    const isClash = getById('clash')?.checked ?? true;
+    const mtuVal = parseInt(getById('customMTU')?.value) || 1420;
+    if (isClash && !anyAmneziaActive) {
+        badge.textContent = `Standard WG • MTU ${mtuVal}`;
+        return;
+    }
     const junkMode = getById('junk3')?.checked ? 'Custom' : (getById('junk2')?.checked ? 'Heavy' : 'Light');
     const i1State = getById('enableAmnezia15')?.checked ? 'I1 On' : 'I1 Off';
-    const mtuVal = parseInt(getById('customMTU')?.value) || 1420;
     badge.textContent = `${junkMode} • ${i1State} • MTU ${mtuVal}`;
+}
+
+function renderWgNodesList(wgNodes) {
+    const listEl = getById('wgNodesList');
+    if (!listEl) return;
+    listEl.innerHTML = '';
+    wgNodes.forEach((p, idx) => {
+        const key = getWgNodeKey(p, idx);
+        const isAmnezia = Boolean(wgNodeAmneziaMap[key]);
+        const row = document.createElement('div');
+        row.className = 'wg-node-row';
+
+        const info = document.createElement('div');
+        info.className = 'wg-node-info';
+
+        const nameEl = document.createElement('span');
+        nameEl.className = 'wg-node-name';
+        nameEl.textContent = detectCountryAndName(p.name, `${p.server}:${p.port}`);
+
+        const epEl = document.createElement('span');
+        epEl.className = 'wg-node-endpoint';
+        epEl.textContent = `${p.server}:${p.port}`;
+
+        info.appendChild(nameEl);
+        info.appendChild(epEl);
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `wg-node-toggle${isAmnezia ? ' is-amnezia' : ''}`;
+        btn.textContent = isAmnezia ? 'AmneziaWG' : 'Standard';
+        btn.addEventListener('click', () => {
+            wgNodeAmneziaMap[key] = !Boolean(wgNodeAmneziaMap[key]);
+            syncDpiVisibilityWithInput();
+        });
+
+        row.appendChild(info);
+        row.appendChild(btn);
+        listEl.appendChild(row);
+    });
 }
 
 function syncDpiVisibilityWithInput() {
     const raw = (getById('confInput')?.value || '').trim();
-    const hasWireGuard = /\[interface\]/i.test(raw);
+    const wgNodes = getDetectedWireGuardNodes(raw);
+    const hasWireGuard = wgNodes.length > 0;
     const disableWgFormats = Boolean(raw) && !hasWireGuard;
 
     ['awg', 'wiresocket'].forEach(id => {
@@ -701,6 +802,44 @@ function syncDpiVisibilityWithInput() {
     }
 
     const isClash = getById('clash')?.checked ?? true;
+    const globalAmneziaChecked = getById('wgModeAmnezia')?.checked ?? false;
+
+    const nextMap = {};
+    wgNodes.forEach((p, idx) => {
+        const key = getWgNodeKey(p, idx);
+        if (Object.prototype.hasOwnProperty.call(wgNodeAmneziaMap, key)) {
+            nextMap[key] = wgNodeAmneziaMap[key];
+        } else {
+            nextMap[key] = hasNativeAmneziaKeys(p) ? true : globalAmneziaChecked;
+        }
+    });
+    wgNodeAmneziaMap = nextMap;
+
+    const wgClashModeCard = getById('wgClashModeCard');
+    if (wgClashModeCard) {
+        wgClashModeCard.classList.toggle('hidden', !(isClash && hasWireGuard));
+    }
+
+    const wgPerNodeSection = getById('wgPerNodeSection');
+    if (wgPerNodeSection) {
+        wgPerNodeSection.classList.toggle('hidden', !(isClash && wgNodes.length >= 2));
+        if (isClash && wgNodes.length >= 2) {
+            renderWgNodesList(wgNodes);
+        }
+    }
+
+    const anyAmneziaActive = !isClash || wgNodes.some((p, idx) => Boolean(wgNodeAmneziaMap[getWgNodeKey(p, idx)]));
+    const junkCard = getById('junkPacketSettingsCard');
+    if (junkCard) {
+        junkCard.classList.toggle('hidden', isClash && !anyAmneziaActive);
+    }
+    const amnezia15Inputs = getById('amnezia15-inputs');
+    if (amnezia15Inputs) {
+        const i1Enabled = getById('enableAmnezia15')?.checked ?? false;
+        amnezia15Inputs.classList.toggle('hidden', !(anyAmneziaActive && i1Enabled));
+    }
+
+    updateDpiSummaryBadge(anyAmneziaActive);
     setDpiAccordionOpen(!isClash || hasWireGuard);
 }
 
@@ -2593,6 +2732,7 @@ function convert() {
     const customMtuVal = parseInt(getById('customMTU')?.value);
 
     const nameCountMap = {};
+    let wgIndex = 0;
 
     const proxies = rawProxies.map((p, idx) => {
         let baseName = detectCountryAndName(p.name, `${p.server}:${p.port}`);
@@ -2608,9 +2748,16 @@ function convert() {
 
         // Protocol-specific handling
         if (p.type === 'wireguard') {
-            if (p.originalCfg) {
-                p.amneziaOptions = getAmneziaOptions(p.originalCfg);
+            const key = getWgNodeKey(p, wgIndex);
+            const useAmnezia = selectedFormat === 'clash'
+                ? Boolean(wgNodeAmneziaMap[key])
+                : true;
+            if (useAmnezia) {
+                p.amneziaOptions = getAmneziaOptions(p.originalCfg || { interface: { amneziaOptions: {} }, peers: [{}] });
+            } else {
+                p.amneziaOptions = {};
             }
+            wgIndex++;
             p.mtu = (!isNaN(customMtuVal) && customMtuVal > 0) ? customMtuVal : (p.mtu || 1420);
         } else if (p.type === 'openvpn') {
             if (!isNaN(customMtuVal) && customMtuVal > 0) {

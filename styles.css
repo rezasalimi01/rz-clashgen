@@ -2266,3 +2266,99 @@ label:has(.format-disabled) {
     color: var(--danger);
     padding-left: 0.2rem;
 }
+
+/* WireGuard Clash Output Mode & Per-Node Selector */
+.wg-per-node-section {
+    margin-top: 0.9rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--border);
+}
+
+.wg-per-node-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.65rem;
+    flex-wrap: wrap;
+}
+
+.wg-per-node-title {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.wg-bulk-actions {
+    display: flex;
+    gap: 0.4rem;
+}
+
+.wg-bulk-btn {
+    padding: 0.25rem 0.6rem !important;
+    font-size: 0.72rem !important;
+}
+
+.wg-nodes-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    max-height: 220px;
+    overflow-y: auto;
+}
+
+.wg-node-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.48rem 0.65rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm, 8px);
+    background: rgba(255, 255, 255, 0.02);
+}
+
+[data-theme="light"] .wg-node-row {
+    background: rgba(0, 0, 0, 0.02);
+}
+
+.wg-node-info {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.wg-node-name {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.wg-node-endpoint {
+    font-size: 0.7rem;
+    color: var(--text-muted);
+}
+
+.wg-node-toggle {
+    flex-shrink: 0;
+    padding: 0.28rem 0.7rem;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    border: 1px solid var(--border-strong);
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.wg-node-toggle.is-amnezia {
+    border-color: var(--primary);
+    color: var(--primary);
+    background: rgba(83, 234, 253, 0.12);
+}
