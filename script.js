@@ -231,7 +231,37 @@ if (typeof document !== 'undefined') {
 
         // Convert, Load Sample, Clear Buttons
         const convertBtn = getById('convertBtn');
-        if (convertBtn) convertBtn.addEventListener('click', convert);
+        if (convertBtn) convertBtn.addEventListener('click', handleConvertAction);
+
+        // Subscription Link Fetch Mode & User-Agent Controls
+        const subWorkerUrlInput = getById('subWorkerUrl');
+        if (subWorkerUrlInput) {
+            const savedWorkerUrl = localStorage.getItem('clashgen_sub_worker_url') || '';
+            if (savedWorkerUrl) subWorkerUrlInput.value = savedWorkerUrl;
+            subWorkerUrlInput.addEventListener('input', () => {
+                localStorage.setItem('clashgen_sub_worker_url', subWorkerUrlInput.value.trim());
+            });
+        }
+
+        document.querySelectorAll('input[name="sublinkFetchMode"]').forEach(radio => {
+            radio.addEventListener('change', () => {
+                const isWorker = getById('subFetchWorker')?.checked ?? false;
+                const workerOpts = getById('subWorkerOptions');
+                const directHint = getById('subDirectHint');
+                if (workerOpts) workerOpts.classList.toggle('hidden', !isWorker);
+                if (directHint) directHint.classList.toggle('hidden', isWorker);
+            });
+        });
+
+        const subUaPreset = getById('subUserAgentPreset');
+        const subUaCustom = getById('subUserAgentCustom');
+        if (subUaPreset) {
+            subUaPreset.addEventListener('change', () => {
+                if (subUaCustom) {
+                    subUaCustom.classList.toggle('hidden', subUaPreset.value !== 'custom');
+                }
+            });
+        }
 
         const loadSampleBtn = getById('loadSampleBtn');
         if (loadSampleBtn) {
@@ -841,6 +871,171 @@ function syncDpiVisibilityWithInput() {
 
     updateDpiSummaryBadge(anyAmneziaActive);
     setDpiAccordionOpen(!isClash || hasWireGuard);
+    syncSublinkVisibility(raw);
+}
+
+// --- Subscription Link Detection & Fetch ---
+
+function detectSubscriptionUrls(rawText) {
+    const trimmed = (rawText || '').trim();
+    if (!trimmed) return { isSublink: false, urls: [] };
+    const lines = trimmed.split(/[\r\n]+/).map(l => l.trim()).filter(l => l && !l.startsWith('#'));
+    if (!lines.length) return { isSublink: false, urls: [] };
+    const urls = [];
+    for (const line of lines) {
+        if (!/^https?:\/\/\S+$/i.test(line)) {
+            return { isSublink: false, urls: [] };
+        }
+        try {
+            const u = new URL(line);
+            if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+                return { isSublink: false, urls: [] };
+            }
+            urls.push(u.toString());
+        } catch (e) {
+            return { isSublink: false, urls: [] };
+        }
+    }
+    return { isSublink: urls.length > 0, urls };
+}
+
+function decodeSublinkPayload(rawBody) {
+    const text = (rawBody || '').trim();
+    if (!text) return '';
+    if (
+        text.startsWith('{') ||
+        text.startsWith('[') ||
+        /\[interface\]/i.test(text) ||
+        /^(vless|vmess|trojan|ss|hysteria2|hy2|tuic):\/\//im.test(text)
+    ) {
+        return text;
+    }
+    const compact = text.replace(/\s+/g, '');
+    if (/^[A-Za-z0-9+/_=-]{16,}$/.test(compact)) {
+        const decoded = base64DecodeUnicode(compact);
+        if (
+            decoded &&
+            (decoded.startsWith('{') ||
+                decoded.startsWith('[') ||
+                /\[interface\]/i.test(decoded) ||
+                /(vless|vmess|trojan|ss|hysteria2|hy2|tuic):\/\//i.test(decoded))
+        ) {
+            return decoded.trim();
+        }
+    }
+    return text;
+}
+
+function syncSublinkVisibility(rawText) {
+    const { isSublink } = detectSubscriptionUrls(rawText);
+    const panel = getById('sublinkPanel');
+    if (panel) panel.classList.toggle('hidden', !isSublink);
+    const convertBtn = getById('convertBtn');
+    if (convertBtn) {
+        const span = convertBtn.querySelector('span') || convertBtn;
+        span.textContent = isSublink ? '🔗 Fetch & Convert Sublink' : '⚡ Convert';
+    }
+}
+
+function getSelectedSubUserAgent() {
+    const preset = getById('subUserAgentPreset')?.value || '';
+    if (preset === 'custom') {
+        return (getById('subUserAgentCustom')?.value || '').trim();
+    }
+    return preset;
+}
+
+async function handleConvertAction() {
+    const confInput = getById('confInput');
+    const rawText = (confInput?.value || '').trim();
+    const { isSublink, urls } = detectSubscriptionUrls(rawText);
+    if (!isSublink) {
+        convert();
+        return;
+    }
+
+    const isWorkerMode = getById('subFetchWorker')?.checked ?? false;
+    const workerBase = (getById('subWorkerUrl')?.value || '').trim().replace(/\/+$/, '');
+    if (isWorkerMode && !/^https?:\/\/\S+$/i.test(workerBase)) {
+        showNotification('Please enter a valid Worker / Proxy URL (e.g. https://your-worker.workers.dev)', 'error');
+        return;
+    }
+
+    const convertBtn = getById('convertBtn');
+    const btnSpan = convertBtn ? (convertBtn.querySelector('span') || convertBtn) : null;
+    if (convertBtn) convertBtn.disabled = true;
+    if (btnSpan) btnSpan.textContent = '⏳ Fetching Sublink...';
+
+    try {
+        const fetchedChunks = [];
+        let readyClashYaml = '';
+
+        for (const subUrl of urls) {
+            if (!isWorkerMode && typeof window !== 'undefined' && window.location && window.location.protocol === 'https:' && subUrl.startsWith('http://')) {
+                throw new Error('MIXED_CONTENT');
+            }
+
+            let targetUrl = subUrl;
+            if (isWorkerMode) {
+                const ua = getSelectedSubUserAgent();
+                const params = new URLSearchParams({ url: subUrl });
+                if (ua) params.set('useAgent', ua);
+                const dnsMode = getById('dnsMode')?.value;
+                if (dnsMode) params.set('dnsMode', dnsMode);
+                const enableIran = getById('enableIranBypass')?.checked;
+                if (enableIran !== undefined) params.set('iran', enableIran ? '1' : '0');
+                const enableAuto = getById('enableAutoGroup')?.checked;
+                if (enableAuto !== undefined) params.set('auto', enableAuto ? '1' : '0');
+                targetUrl = `${workerBase}/?${params.toString()}`;
+            }
+
+            const resp = await fetch(targetUrl, { method: 'GET' });
+            if (!resp.ok) {
+                throw new Error(`HTTP ${resp.status}`);
+            }
+            const body = await resp.text();
+            if (isWorkerMode && /^\s*(mixed-port|port|proxies)\s*:/m.test(body)) {
+                readyClashYaml = body;
+                break;
+            }
+            const decoded = decodeSublinkPayload(body);
+            if (decoded) fetchedChunks.push(decoded);
+        }
+
+        if (readyClashYaml) {
+            generatedClashYaml = readyClashYaml;
+            const yamlOut = getById('yamlOutput');
+            if (yamlOut) {
+                yamlOut.value = readyClashYaml;
+                yamlOut.classList.remove('hidden');
+            }
+            const tabs = getById('configTabsContainer');
+            if (tabs) tabs.classList.add('hidden');
+            showNotification('Fetched & converted Clash configuration via Worker', 'success');
+            return;
+        }
+
+        const combined = fetchedChunks.join('\n\n');
+        if (!combined.trim()) {
+            showNotification('Subscription link returned empty content', 'error');
+            return;
+        }
+
+        if (confInput) confInput.value = combined;
+        syncDpiVisibilityWithInput();
+        convert();
+    } catch (err) {
+        if (err && err.message === 'MIXED_CONTENT') {
+            showNotification('Blocked HTTP sublink on HTTPS page. Use HTTPS sublink or Via Worker Proxy.', 'error');
+        } else if (err && String(err.message || '').startsWith('HTTP ')) {
+            showNotification(`Subscription server returned ${err.message}`, 'error');
+        } else {
+            showNotification('Direct fetch blocked by CORS or network error. Enable CORS on server, paste content manually, or use Via Worker Proxy.', 'error');
+        }
+    } finally {
+        if (convertBtn) convertBtn.disabled = false;
+        syncSublinkVisibility(getById('confInput')?.value || '');
+    }
 }
 
 function updateFormatVisibility() {

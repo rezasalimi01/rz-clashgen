@@ -52,6 +52,46 @@
 
             <div id="validationPanel" class="validation-panel hidden"></div>
 
+            <!-- Subscription Link Fetch Panel (Shown automatically when URL is pasted) -->
+            <div id="sublinkPanel" class="sublink-panel hidden">
+                <div class="sublink-header">
+                    <span class="sublink-title">🔗 Subscription Link Detected</span>
+                </div>
+                <div class="sublink-mode-row">
+                    <label class="sublink-mode-option">
+                        <input type="radio" id="subFetchDirect" name="sublinkFetchMode" value="direct" checked />
+                        <span>Direct (Your IP)</span>
+                    </label>
+                    <label class="sublink-mode-option">
+                        <input type="radio" id="subFetchWorker" name="sublinkFetchMode" value="worker" />
+                        <span>Via Worker Proxy (User-Agent + CORS)</span>
+                    </label>
+                </div>
+                <small id="subDirectHint" class="setting-hint">
+                    Fetches directly from your browser using your own IP. Browsers block custom User-Agent headers in direct mode and require CORS on the server.
+                </small>
+                <div id="subWorkerOptions" class="sublink-worker-options hidden">
+                    <div class="form-group">
+                        <label class="form-label" for="subWorkerUrl">Worker / Proxy URL</label>
+                        <input type="url" id="subWorkerUrl" class="modern-input" placeholder="https://your-worker.workers.dev" spellcheck="false" autocomplete="off" />
+                    </div>
+                    <div class="form-group" style="margin-top: 0.6rem;">
+                        <label class="form-label" for="subUserAgentPreset">User-Agent</label>
+                        <select id="subUserAgentPreset" class="modern-select">
+                            <option value="">Default (None)</option>
+                            <option value="v2rayNG/1.8.29">v2rayNG (1.8.29)</option>
+                            <option value="v2rayN/6.45">v2rayN (6.45)</option>
+                            <option value="HiddifyNext/2.3.1">HiddifyNext (2.3.1)</option>
+                            <option value="ClashMetaForAndroid/2.10.1">ClashMetaForAndroid</option>
+                            <option value="clash-verge/v1.7.7">Clash Verge</option>
+                            <option value="Shadowrocket/2180">Shadowrocket</option>
+                            <option value="custom">Custom User-Agent...</option>
+                        </select>
+                        <input type="text" id="subUserAgentCustom" class="modern-input hidden" style="margin-top: 0.45rem;" placeholder="e.g. v2rayNG/1.9.0" spellcheck="false" autocomplete="off" />
+                    </div>
+                </div>
+            </div>
+
             <div class="action-btns">
                 <button type="button" id="convertBtn" class="convert-btn">
                     <span>⚡ Convert</span>

@@ -2362,3 +2362,54 @@ label:has(.format-disabled) {
     color: var(--primary);
     background: rgba(83, 234, 253, 0.12);
 }
+
+/* Subscription Link Fetch Panel */
+.sublink-panel {
+    margin-top: 0.75rem;
+    margin-bottom: 1.15rem;
+    padding: 0.9rem 1rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    background: rgba(83, 234, 253, 0.04);
+}
+
+.sublink-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 0.6rem;
+}
+
+.sublink-title {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--primary);
+    letter-spacing: 0.03em;
+}
+
+.sublink-mode-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem 1.2rem;
+    margin-bottom: 0.45rem;
+}
+
+.sublink-mode-option {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.8rem;
+    color: var(--text);
+    cursor: pointer;
+}
+
+.sublink-mode-option input[type="radio"] {
+    accent-color: var(--primary);
+    cursor: pointer;
+}
+
+.sublink-worker-options {
+    margin-top: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
+}
