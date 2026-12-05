@@ -48,9 +48,10 @@ flowchart LR
   - System bootstrap DNS (`default-nameserver`).
   - Encrypted DNS-over-HTTPS (`nameserver`: NextDNS, Cloudflare, Quad9, WireGuard internal DNS, or Custom).
   - Split-horizon direct resolver (`direct-nameserver: system`).
-- Complete integration with **Chocolate4U Iran Routing Rulesets**:
-  - Automatically isolates domestic Iranian traffic (`ir.txt`, `ircidr.txt`, `private.txt`) and routes it `DIRECT`.
-  - Proactively blocks malicious traffic and trackers (`category-ads-all.txt`, `malware.txt`, `phishing.txt`, `cryptominers.txt`).
+- Complete integration with **Chocolate4U Iran Routing Rulesets** (`format: yaml`):
+  - Automatically isolates domestic Iranian apps, domains, cloud CDNs, IP ranges, and ASNs (`apps.yaml`, `ir.yaml`, `arvancloud.yaml`, `derakcloud.yaml`, `iranserver.yaml`, `parspack.yaml`, `ircidr.yaml`, `irasn.yaml`) and routes them `DIRECT`.
+  - Proactively blocks Persian & global ads, malware, phishing, and cryptominers (`ads.yaml`, `category-ads-all.yaml`, `malware.yaml`, `phishing.yaml`, `cryptominers.yaml`).
+  - Supports dynamic **Custom Bypass Rules** (IPv4, CIDR, IPv6, domains, wildcards, URLs) with real-time validation.
 - Intelligent proxy group orchestration:
   - Interactive manual selection group (`PROXY`).
   - Automated low-latency failover group (`AUTO` URL-Test with Cloudflare health-checks).
@@ -72,11 +73,11 @@ flowchart LR
 
 ### Python CLI Tool
 ```bash
-# Convert a single file or directory to Clash YAML with Iran bypass
-python converter.py --input ./configs/privado.rix-003.conf --output clash.yaml --iran-bypass
+# Convert a single file or directory to Clash YAML with Iran bypass and custom bypass rules
+python converter.py --input ./configs/privado.rix-003.conf --output clash.yaml --bypass 1.2.3.4 --bypass https://example.com
 
-# Batch convert a folder of configs with heavy junk obfuscation
-python converter.py --input ./configs --output clash_heavy.yaml --junk heavy --auto-group
+# Convert with Fake-IP DNS mode and custom DNS
+python converter.py --input ./configs --output clash_fakeip.yaml --dns-mode fake-ip --dns https://freedns.controld.com/x-hagezi-ultimate
 ```
 
 ---

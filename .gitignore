@@ -6,3 +6,5 @@ Thumbs.db
 ruleset/
 node_modules/
 *.log
+doc-clash.md/
+doc-mihimo/
