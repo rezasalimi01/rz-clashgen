@@ -1,0 +1,2082 @@
+/**
+ * Universal Clash Meta (Mihomo Core) Subscription Converter — Cloudflare Worker
+ *
+ * Fetches any V2Ray / Xray / WireGuard / OpenVPN subscription using User-Agent: v2rayNG/1.8.29,
+ * converts all nodes (VLESS XHTTP/Reality/ML-KEM/pinSHA256, VMess, Trojan, SS, Hy2, TUIC, Xray JSON)
+ * into a production-ready Clash Meta YAML config, and forwards subscription-userinfo headers
+ * (upload, download, total, expire, profile-title) so Clash clients display quota & expiry.
+ *
+ * Query Parameters:
+ *   - url       : (Required unless env.SUB_URL is set) URL-encoded V2Ray subscription link
+ *   - dns       : Preset (nextdns | controld | cloudflare | quad9 | google | adguard | adguard-doq) or custom DoH/DoT/IP
+ *   - dnsMode   : redir-host-proxy (default) | fake-ip | redir-host-direct
+ *   - iran      : 1 (default) | 0  (Chocolate4U Iran bypass + Ads/Malware blocking)
+ *   - auto      : 1 (default) | 0  (Include AUTO url-test group)
+ *   - bypass    : Custom DIRECT bypass IP/CIDR/Domain/URL (repeatable or comma-separated)
+ *   - proxyDns  : Custom proxy-server-nameserver override
+ *   - bootstrap : Custom default-nameserver override
+ *   - directDns : Custom direct-nameserver override (default: system)
+ *   - key       : Optional access key if env.SECRET_KEY is configured in Cloudflare
+ */
+
+const DEFAULT_USER_AGENT = 'v2rayNG/1.8.29';
+
+const DNS_PRESETS = {
+  nextdns: {
+    main: 'https://my.ublockdns.com/b6xylfcw',
+    proxyServer: '1.1.1.1, 8.8.8.8',
+    bootstrap: '1.1.1.1, 1.0.0.1'
+  },
+  controld: {
+    main: 'https://freedns.controld.com/x-hagezi-ultimate',
+    proxyServer: '76.76.2.2, 76.76.10.2',
+    bootstrap: '76.76.2.2, 76.76.10.2'
+  },
+  cloudflare: {
+    main: 'https://1.1.1.1/dns-query',
+    proxyServer: '1.1.1.1, 1.0.0.1',
+    bootstrap: '1.1.1.1, 1.0.0.1'
+  },
+  'cloudflare-dot': {
+    main: 'tls://1.1.1.1',
+    proxyServer: '1.1.1.1, 1.0.0.1',
+    bootstrap: '1.1.1.1, 1.0.0.1'
+  },
+  quad9: {
+    main: 'https://dns.quad9.net/dns-query',
+    proxyServer: '9.9.9.9, 149.112.112.112',
+    bootstrap: '9.9.9.9, 149.112.112.112'
+  },
+  google: {
+    main: 'https://dns.google/dns-query',
+    proxyServer: '8.8.8.8, 8.8.4.4',
+    bootstrap: '8.8.8.8, 8.8.4.4'
+  },
+  adguard: {
+    main: 'https://dns.adguard-dns.com/dns-query',
+    proxyServer: '94.140.14.14, 94.140.15.15',
+    bootstrap: '94.140.14.14, 94.140.15.15'
+  },
+  'adguard-doq': {
+    main: 'quic://dns.adguard.com:784',
+    proxyServer: '94.140.14.14, 94.140.15.15',
+    bootstrap: '94.140.14.14, 94.140.15.15'
+  }
+};
+
+// --- Base64 & Encoding Helpers ---
+
+function decodeBase64Utf8(str) {
+  try {
+    let clean = str.trim().replace(/-/g, '+').replace(/_/g, '/').replace(/\s+/g, '');
+    const pad = clean.length % 4;
+    if (pad) clean += '='.repeat(4 - pad);
+    const binary = atob(clean);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder('utf-8').decode(bytes);
+  } catch (e) {
+    return null;
+  }
+}
+
+function maybeDecodeSubscriptionBody(rawBody) {
+  const trimmed = (rawBody || '').trim();
+  if (!trimmed) return '';
+  // Already plain-text URI links, JSON, Clash YAML, WireGuard, or OpenVPN
+  if (
+    /^(vless|vmess|trojan|ss|hysteria2|hy2|tuic):\/\//im.test(trimmed) ||
+    trimmed.startsWith('{') ||
+    trimmed.startsWith('[') ||
+    trimmed.includes('proxies:') ||
+    trimmed.includes('[Interface]') ||
+    trimmed.includes('remote ')
+  ) {
+    return trimmed;
+  }
+  // Try decoding Base64 subscription payload
+  const decoded = decodeBase64Utf8(trimmed);
+  if (decoded && /(vless|vmess|trojan|ss|hysteria2|hy2|tuic):\/\//i.test(decoded)) {
+    return decoded;
+  }
+  return trimmed;
+}
+
+// --- Shared XHTTP Extra / XMUX / DownloadSettings Helpers ---
+
+function extractReuseSettings(xmux) {
+  if (!xmux || typeof xmux !== 'object') return null;
+  const mapped = {};
+  const mapKeys = [
+    ['max-concurrency', ['maxConcurrency', 'max_concurrency', 'max-concurrency']],
+    ['max-connections', ['maxConnections', 'max_connections', 'max-connections']],
+    ['c-max-reuse-times', ['cMaxReuseTimes', 'c_max_reuse_times', 'c-max-reuse-times']],
+    ['h-max-request-times', ['hMaxRequestTimes', 'h_max_request_times', 'h-max-request-times']],
+    ['h-max-reusable-secs', ['hMaxReusableSecs', 'h_max_reusable_secs', 'h-max-reusable-secs']],
+    ['h-keep-alive-period', ['hKeepAlivePeriod', 'h_keep_alive_period', 'h-keep-alive-period']]
+  ];
+  for (const [yamlKey, aliases] of mapKeys) {
+    for (const a of aliases) {
+      if (xmux[a] !== undefined && xmux[a] !== '') {
+        mapped[yamlKey] = xmux[a];
+        break;
+      }
+    }
+  }
+  return Object.keys(mapped).length ? mapped : null;
+}
+
+function extractDownloadSettings(dsRaw) {
+  if (!dsRaw || typeof dsRaw !== 'object') return null;
+  const xhttpPart = dsRaw.xhttpSettings || dsRaw.xHTTPSettings || dsRaw;
+  const tlsPart = dsRaw.tlsSettings || dsRaw;
+  const realityPart = dsRaw.realitySettings || {};
+  const extraPart = xhttpPart.extra || dsRaw.extra || {};
+
+  const ds = {};
+  if (xhttpPart.path) ds.path = xhttpPart.path;
+  if (xhttpPart.host) ds.host = xhttpPart.host;
+  if (xhttpPart.headers && typeof xhttpPart.headers === 'object') ds.headers = xhttpPart.headers;
+
+  const dsReuse = extractReuseSettings(extraPart.xmux || extraPart.reuseSettings || extraPart['reuse-settings'] || dsRaw.reuseSettings || dsRaw['reuse-settings']);
+  if (dsReuse) ds.reuseSettings = dsReuse;
+
+  const dsServer = dsRaw.address || dsRaw.server;
+  const dsPort = parseInt(dsRaw.port, 10);
+  if (dsServer) ds.server = dsServer;
+  if (!isNaN(dsPort) && dsPort > 0) ds.port = dsPort;
+
+  const sec = (dsRaw.security || '').toLowerCase();
+  const hasTls = dsRaw.tls === true || sec === 'tls' || sec === 'reality';
+  if (hasTls) {
+    ds.tls = true;
+    if (tlsPart.alpn) ds.alpn = Array.isArray(tlsPart.alpn) ? tlsPart.alpn : String(tlsPart.alpn).split(',').map(s => s.trim()).filter(Boolean);
+    const cfp = tlsPart.fingerprint || tlsPart.clientFingerprint || tlsPart['client-fingerprint'] || realityPart.fingerprint;
+    if (cfp) ds.clientFingerprint = cfp;
+    const sni = tlsPart.serverName || tlsPart.servername || tlsPart.sni || realityPart.serverName;
+    if (sni) ds.servername = sni;
+    const ncv = tlsPart.verifyPeerCertByName || tlsPart.nameCertVerify || tlsPart['name-cert-verify'];
+    if (ncv) ds.nameCertVerify = ncv;
+    const fp = tlsPart.pinnedPeerCertSha256 || tlsPart.pinSHA256 || (dsRaw.tls === true ? tlsPart.fingerprint : '');
+    if (fp) ds.fingerprint = fp;
+    if (tlsPart.allowInsecure || tlsPart.skipCertVerify || tlsPart['skip-cert-verify']) ds.skipCertVerify = true;
+    if (sec === 'reality' || realityPart.publicKey) {
+      ds.realityOpts = {
+        publicKey: realityPart.publicKey || realityPart['public-key'] || '',
+        shortId: realityPart.shortId || realityPart['short-id'] || ''
+      };
+      if (realityPart.spiderX || realityPart['spider-x']) ds.realityOpts.spiderX = realityPart.spiderX || realityPart['spider-x'];
+    }
+  }
+  return Object.keys(ds).length ? ds : null;
+}
+
+function buildXhttpOpts({ path, host, mode, xPaddingBytes }, extraObj, fallbackHost) {
+  const extra = extraObj && typeof extraObj === 'object' ? extraObj : {};
+  const opts = {
+    path: path || '/',
+    host: host || fallbackHost
+  };
+  const rawMode = (mode || extra.mode || '').toLowerCase();
+  if (rawMode && rawMode !== 'auto') opts.mode = rawMode;
+
+  const pad = xPaddingBytes || extra.xPaddingBytes || extra.x_padding_bytes || extra['x-padding-bytes'] || '';
+  if (pad) opts.xPaddingBytes = pad;
+
+  const minInterval = extra.scMinPostsIntervalMs ?? extra['sc-min-posts-interval-ms'];
+  if (minInterval !== undefined && minInterval !== '') opts.scMinPostsIntervalMs = Number(minInterval);
+
+  const maxPostBytes = extra.scMaxEachPostBytes ?? extra['sc-max-each-post-bytes'];
+  if (maxPostBytes !== undefined && maxPostBytes !== '') opts.scMaxEachPostBytes = Number(maxPostBytes);
+
+  const reuse = extractReuseSettings(extra.xmux || extra.reuseSettings || extra['reuse-settings']);
+  if (reuse) opts.reuseSettings = reuse;
+
+  const dl = extractDownloadSettings(extra.downloadSettings || extra['download-settings']);
+  if (dl) opts.downloadSettings = dl;
+
+  return opts;
+}
+
+function serializeXhttpOpts(xo) {
+  let out = `\n    xhttp-opts:`;
+  if (xo.path) out += `\n      path: "${xo.path}"`;
+  if (xo.host) out += `\n      host: "${xo.host}"`;
+  if (xo.mode) out += `\n      mode: ${xo.mode}`;
+  if (xo.xPaddingBytes) out += `\n      x-padding-bytes: "${xo.xPaddingBytes}"`;
+  if (xo.scMaxEachPostBytes !== undefined) out += `\n      sc-max-each-post-bytes: ${xo.scMaxEachPostBytes}`;
+  if (xo.scMinPostsIntervalMs !== undefined) out += `\n      sc-min-posts-interval-ms: ${xo.scMinPostsIntervalMs}`;
+
+  const appendReuse = (reuse, indent) => {
+    let rOut = `\n${indent}reuse-settings:`;
+    for (const [k, v] of Object.entries(reuse)) {
+      rOut += `\n${indent}  ${k}: ${typeof v === 'number' ? v : `"${v}"`}`;
+    }
+    return rOut;
+  };
+
+  if (xo.reuseSettings) out += appendReuse(xo.reuseSettings, '      ');
+
+  if (xo.downloadSettings) {
+    const ds = xo.downloadSettings;
+    out += `\n      download-settings:`;
+    if (ds.path) out += `\n        path: "${ds.path}"`;
+    if (ds.host) out += `\n        host: "${ds.host}"`;
+    if (ds.headers && Object.keys(ds.headers).length) {
+      out += `\n        headers:`;
+      for (const [hk, hv] of Object.entries(ds.headers)) {
+        out += `\n          ${hk}: "${hv}"`;
+      }
+    }
+    if (ds.reuseSettings) out += appendReuse(ds.reuseSettings, '        ');
+    if (ds.server) out += `\n        server: ${ds.server}`;
+    if (ds.port) out += `\n        port: ${ds.port}`;
+    if (ds.tls) out += `\n        tls: true`;
+    if (ds.alpn && ds.alpn.length) out += `\n        alpn: [${ds.alpn.map(a => `"${a}"`).join(', ')}]`;
+    if (ds.clientFingerprint) out += `\n        client-fingerprint: ${ds.clientFingerprint}`;
+    if (ds.servername) out += `\n        servername: ${ds.servername}`;
+    if (ds.nameCertVerify) out += `\n        name-cert-verify: ${ds.nameCertVerify}`;
+    if (ds.fingerprint) out += `\n        fingerprint: "${ds.fingerprint}"`;
+    if (ds.skipCertVerify) out += `\n        skip-cert-verify: true`;
+    if (ds.realityOpts) {
+      out += `\n        reality-opts:\n          public-key: ${ds.realityOpts.publicKey}`;
+      if (ds.realityOpts.shortId) out += `\n          short-id: ${ds.realityOpts.shortId}`;
+      if (ds.realityOpts.spiderX) out += `\n          spider-x: ${ds.realityOpts.spiderX}`;
+    }
+  }
+  return out;
+}
+
+// --- Protocol Parsers ---
+
+function parseVlessLink(link) {
+  try {
+    const u = new URL(link);
+    const uuid = decodeURIComponent(u.username);
+    const server = u.hostname;
+    const port = parseInt(u.port, 10) || 443;
+    const hash = u.hash ? decodeURIComponent(u.hash.slice(1)) : '';
+    const params = u.searchParams;
+
+    const rawNet = (params.get('type') || params.get('network') || 'tcp').toLowerCase();
+    const network = rawNet === 'splithttp' ? 'xhttp' : rawNet;
+    const security = (params.get('security') || 'none').toLowerCase();
+    const flow = params.get('flow') || '';
+    const host = params.get('host') || '';
+    const sni = params.get('sni') || params.get('peer') || '';
+    const fp = params.get('fp') || '';
+    const pbk = params.get('pbk') || '';
+    const sid = params.get('sid') || '';
+    const spx = params.get('spx') || '';
+    const path = params.get('path') || '';
+    const serviceName = params.get('serviceName') || params.get('service_name') || '';
+    const alpn = params.get('alpn');
+    const encryption = params.get('encryption') || '';
+    const pinSha256 = params.get('pinSHA256') || params.get('pcs') || '';
+
+    let extraObj = {};
+    const extraRaw = params.get('extra');
+    if (extraRaw) {
+      try {
+        extraObj = JSON.parse(decodeURIComponent(extraRaw));
+      } catch (e) {
+        try {
+          extraObj = JSON.parse(extraRaw);
+        } catch (e2) {}
+      }
+    }
+
+    const proxy = {
+      type: 'vless',
+      name: hash || `VLESS ${server}:${port}`,
+      server,
+      port,
+      uuid,
+      udp: true
+    };
+
+    if (flow) proxy.flow = flow;
+
+    const isTls = security === 'tls' || security === 'reality';
+    if (isTls) {
+      proxy.tls = true;
+      const resolvedSni = sni || host || server;
+      if (resolvedSni) proxy.servername = resolvedSni;
+      if (fp) proxy.clientFingerprint = fp;
+      if (pinSha256) proxy.fingerprint = pinSha256;
+    }
+
+    if (security === 'reality') {
+      proxy.realityOpts = { publicKey: pbk, shortId: sid };
+      if (spx) proxy.realityOpts.spiderX = spx;
+    }
+
+    if (alpn) {
+      proxy.alpn = alpn.split(',').map(s => s.trim()).filter(Boolean);
+    }
+
+    if (params.get('allowInsecure') === '1' || params.get('insecure') === '1') {
+      proxy.skipCertVerify = true;
+    }
+
+    if (network === 'ws') {
+      proxy.network = 'ws';
+      proxy.wsOpts = { path: path || '/' };
+      if (host) proxy.wsOpts.headers = { Host: host };
+    } else if (network === 'grpc') {
+      proxy.network = 'grpc';
+      if (serviceName || path) proxy.grpcOpts = { grpcServiceName: serviceName || path };
+    } else if (network === 'xhttp') {
+      proxy.network = 'xhttp';
+      proxy.xhttpOpts = buildXhttpOpts({
+        path,
+        host,
+        mode: params.get('mode') || '',
+        xPaddingBytes: params.get('xPaddingBytes') || params.get('x_padding_bytes') || ''
+      }, extraObj, server);
+      if (isTls && !proxy.alpn) proxy.alpn = ['h2'];
+    } else if (network === 'http') {
+      proxy.network = 'http';
+      proxy.httpOpts = { path: [path || '/'] };
+      if (host) proxy.httpOpts.headers = { Host: [host] };
+    } else if (network === 'h2') {
+      proxy.network = 'h2';
+      proxy.h2Opts = { path: path || '/' };
+      if (host) proxy.h2Opts.host = [host];
+    } else if (network === 'tcp' && params.get('headerType') === 'http') {
+      proxy.network = 'tcp';
+      proxy.tcpOpts = {
+        header: {
+          type: 'http',
+          request: {
+            path: [path || '/'],
+            headers: host ? { Host: [host] } : undefined
+          }
+        }
+      };
+    }
+
+    if (encryption && encryption !== 'none') {
+      proxy.encryption = encryption;
+    }
+
+    const packetEncoding = params.get('packetEncoding') || params.get('packet_encoding') || params.get('packet-encoding') || (network === 'xhttp' || flow.includes('vision') ? 'xudp' : '');
+    if (packetEncoding) proxy.packetEncoding = packetEncoding;
+
+    return proxy;
+  } catch (e) {
+    return null;
+  }
+}
+
+function parseVmessLink(link) {
+  try {
+    const b64 = link.replace(/^vmess:\/\//i, '').trim();
+    const jsonStr = decodeBase64Utf8(b64);
+    if (!jsonStr) return null;
+    const data = JSON.parse(jsonStr);
+
+    const server = data.add || data.host;
+    const port = parseInt(data.port, 10) || 443;
+    const uuid = data.id;
+    const name = data.ps || `VMess ${server}:${port}`;
+    const rawNet = (data.net || 'tcp').toLowerCase();
+    const net = rawNet === 'splithttp' ? 'xhttp' : rawNet;
+    const tls = data.tls === 'tls';
+    const cipher = data.scy || 'auto';
+    const alterId = parseInt(data.aid, 10) || 0;
+
+    const proxy = {
+      type: 'vmess',
+      name,
+      server,
+      port,
+      uuid,
+      alterId,
+      cipher,
+      udp: true
+    };
+
+    if (tls) {
+      proxy.tls = true;
+      proxy.servername = data.sni || data.host || server;
+      if (data.fp) proxy.clientFingerprint = data.fp;
+      if (data.alpn) proxy.alpn = Array.isArray(data.alpn) ? data.alpn : String(data.alpn).split(',').map(s => s.trim());
+    }
+
+    if (net === 'ws') {
+      proxy.network = 'ws';
+      proxy.wsOpts = { path: data.path || '/' };
+      if (data.host) proxy.wsOpts.headers = { Host: data.host };
+    } else if (net === 'grpc') {
+      proxy.network = 'grpc';
+      const sName = data.path || data.serviceName;
+      if (sName) proxy.grpcOpts = { grpcServiceName: sName };
+    } else if (net === 'xhttp') {
+      proxy.network = 'xhttp';
+      proxy.xhttpOpts = {
+        path: data.path || '/',
+        host: data.host || server,
+        mode: data.mode || 'stream-up'
+      };
+      if (data.xPaddingBytes || data.x_padding_bytes) {
+        proxy.xhttpOpts.xPaddingBytes = data.xPaddingBytes || data.x_padding_bytes;
+      }
+    } else if (net === 'h2' || net === 'http') {
+      proxy.network = 'http';
+      proxy.httpOpts = { path: [data.path || '/'] };
+      if (data.host) proxy.httpOpts.headers = { Host: [data.host] };
+    }
+
+    if (data.packetEncoding || data.packet_encoding) {
+      proxy.packetEncoding = data.packetEncoding || data.packet_encoding;
+    }
+
+    return proxy;
+  } catch (e) {
+    return null;
+  }
+}
+
+function parseTrojanLink(link) {
+  try {
+    const u = new URL(link);
+    const password = decodeURIComponent(u.username);
+    const server = u.hostname;
+    const port = parseInt(u.port, 10) || 443;
+    const hash = u.hash ? decodeURIComponent(u.hash.slice(1)) : '';
+    const params = u.searchParams;
+
+    const host = params.get('host') || '';
+    const sni = params.get('sni') || params.get('peer') || host || server;
+    const rawNet = (params.get('type') || params.get('network') || 'tcp').toLowerCase();
+    const network = rawNet === 'splithttp' ? 'xhttp' : rawNet;
+    const path = params.get('path') || '';
+    const serviceName = params.get('serviceName') || params.get('service_name') || '';
+    const fp = params.get('fp') || '';
+    const pinSha256 = params.get('pinSHA256') || params.get('pcs') || '';
+    const alpn = params.get('alpn');
+    const allowInsecure = params.get('allowInsecure') === '1' || params.get('insecure') === '1';
+
+    const proxy = {
+      type: 'trojan',
+      name: hash || `Trojan ${server}:${port}`,
+      server,
+      port,
+      password,
+      udp: true
+    };
+
+    if (sni) proxy.sni = sni;
+    if (fp) proxy.clientFingerprint = fp;
+    if (pinSha256) proxy.fingerprint = pinSha256;
+    if (alpn) proxy.alpn = alpn.split(',').map(s => s.trim()).filter(Boolean);
+    if (allowInsecure) proxy.skipCertVerify = true;
+
+    if (network === 'ws') {
+      proxy.network = 'ws';
+      proxy.wsOpts = { path: path || '/' };
+      if (host) proxy.wsOpts.headers = { Host: host };
+    } else if (network === 'grpc') {
+      proxy.network = 'grpc';
+      if (serviceName || path) proxy.grpcOpts = { grpcServiceName: serviceName || path };
+    } else if (network === 'xhttp') {
+      proxy.network = 'xhttp';
+      proxy.xhttpOpts = {
+        path: path || '/',
+        host: host || server,
+        mode: params.get('mode') || 'stream-up'
+      };
+    }
+
+    return proxy;
+  } catch (e) {
+    return null;
+  }
+}
+
+function parseShadowsocksLink(link) {
+  try {
+    let raw = link.replace(/^ss:\/\//i, '').trim();
+    const hashIdx = raw.indexOf('#');
+    let hash = '';
+    if (hashIdx !== -1) {
+      hash = decodeURIComponent(raw.slice(hashIdx + 1));
+      raw = raw.slice(0, hashIdx);
+    }
+
+    let cipher = '';
+    let password = '';
+    let server = '';
+    let port = 8388;
+    let plugin = '';
+    let pluginOpts = null;
+
+    if (raw.includes('@')) {
+      const atParts = raw.split('@');
+      let userInfo = atParts[0];
+      if (!userInfo.includes(':')) {
+        userInfo = decodeBase64Utf8(userInfo) || userInfo;
+      }
+      const colonIdx = userInfo.indexOf(':');
+      if (colonIdx !== -1) {
+        cipher = userInfo.slice(0, colonIdx);
+        password = decodeURIComponent(userInfo.slice(colonIdx + 1));
+      }
+
+      const parsedHost = new URL('http://' + atParts[1]);
+      server = parsedHost.hostname;
+      port = parseInt(parsedHost.port, 10) || 8388;
+
+      const pluginParam = parsedHost.searchParams.get('plugin');
+      if (pluginParam) {
+        const pParts = decodeURIComponent(pluginParam).split(';');
+        plugin = pParts[0];
+        pluginOpts = {};
+        for (let k = 1; k < pParts.length; k++) {
+          const kv = pParts[k].split('=');
+          if (kv[0]) pluginOpts[kv[0]] = kv[1] || true;
+        }
+      }
+    } else {
+      const decoded = decodeBase64Utf8(raw);
+      if (decoded) {
+        const atIdx = decoded.lastIndexOf('@');
+        if (atIdx !== -1) {
+          const creds = decoded.slice(0, atIdx);
+          const hp = decoded.slice(atIdx + 1);
+          const credSep = creds.indexOf(':');
+          if (credSep !== -1) {
+            cipher = creds.slice(0, credSep);
+            password = creds.slice(credSep + 1);
+          }
+          const hpSep = hp.lastIndexOf(':');
+          if (hpSep !== -1) {
+            server = hp.slice(0, hpSep);
+            port = parseInt(hp.slice(hpSep + 1), 10) || 8388;
+          }
+        }
+      }
+    }
+
+    if (server && cipher && password) {
+      const proxy = {
+        type: 'ss',
+        name: hash || `Shadowsocks ${server}:${port}`,
+        server,
+        port,
+        cipher,
+        password,
+        udp: true
+      };
+      if (plugin) {
+        proxy.plugin = plugin;
+        if (pluginOpts) proxy.pluginOpts = pluginOpts;
+      }
+      return proxy;
+    }
+    return null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function parseHysteria2Link(link) {
+  try {
+    const normalized = link.replace(/^hy2:\/\//i, 'hysteria2://');
+    const u = new URL(normalized);
+    const password = decodeURIComponent(u.username);
+    const server = u.hostname;
+    const port = parseInt(u.port, 10) || 443;
+    const hash = u.hash ? decodeURIComponent(u.hash.slice(1)) : '';
+    const params = u.searchParams;
+
+    const proxy = {
+      type: 'hysteria2',
+      name: hash || `Hysteria2 ${server}:${port}`,
+      server,
+      port,
+      password
+    };
+    const sni = params.get('sni') || '';
+    const obfs = params.get('obfs') || '';
+    const obfsPassword = params.get('obfs-password') || params.get('obfs_password') || '';
+    const insecure = params.get('insecure') === '1' || params.get('allowInsecure') === '1';
+    if (sni) proxy.sni = sni;
+    if (obfs) proxy.obfs = obfs;
+    if (obfsPassword) proxy.obfsPassword = obfsPassword;
+    if (insecure) proxy.skipCertVerify = true;
+    return proxy;
+  } catch (e) {
+    return null;
+  }
+}
+
+function parseTuicLink(link) {
+  try {
+    const u = new URL(link);
+    const uuid = decodeURIComponent(u.username);
+    const password = decodeURIComponent(u.password);
+    const server = u.hostname;
+    const port = parseInt(u.port, 10) || 443;
+    const hash = u.hash ? decodeURIComponent(u.hash.slice(1)) : '';
+    const params = u.searchParams;
+
+    return {
+      type: 'tuic',
+      name: hash || `TUIC ${server}:${port}`,
+      server,
+      port,
+      uuid,
+      password,
+      sni: params.get('sni') || '',
+      alpn: (params.get('alpn') || 'h3').split(',').map(s => s.trim()),
+      congestionController: params.get('congestion_control') || 'bbr',
+      udpRelayMode: params.get('udp_relay_mode') || 'native'
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
+function normalizeJsonProxy(item, fallbackName = '') {
+  if (!item || typeof item !== 'object') return null;
+  const rawType = (item.type || item.protocol || '').toLowerCase();
+  if (!rawType || ['freedom', 'blackhole', 'dns', 'loopback'].includes(rawType)) return null;
+
+  const settings = item.settings || {};
+  const vnext = Array.isArray(settings.vnext) && settings.vnext[0] ? settings.vnext[0] : null;
+  const vnextUser = vnext && Array.isArray(vnext.users) && vnext.users[0] ? vnext.users[0] : null;
+  const srvObj = Array.isArray(settings.servers) && settings.servers[0] ? settings.servers[0] : null;
+
+  const server = item.server || item.add || item.hostname || (vnext && vnext.address) || (srvObj && srvObj.address) || settings.address;
+  const port = parseInt(item.server_port || item.port || (vnext && vnext.port) || (srvObj && srvObj.port) || settings.port, 10) || 443;
+  if (!server) return null;
+
+  const stream = item.streamSettings || {};
+  const tlsSettings = stream.tlsSettings || item.tlsSettings || {};
+  const realitySettings = stream.realitySettings || item.realitySettings || {};
+  const xhttpRaw = stream.xhttpSettings || stream.xHTTPSettings || item.xhttpSettings || item.xHTTPSettings || {};
+  const wsRaw = stream.wsSettings || item.wsSettings || {};
+  const grpcRaw = stream.grpcSettings || item.grpcSettings || {};
+  const httpRaw = stream.httpSettings || item.httpSettings || {};
+  const trans = item.transport || (Object.keys(xhttpRaw).length ? xhttpRaw : Object.keys(wsRaw).length ? wsRaw : Object.keys(grpcRaw).length ? grpcRaw : httpRaw);
+
+  const rawTag = item.tag && item.tag !== 'proxy' ? item.tag : '';
+  const name = item.name || item.remarks || item.ps || rawTag || fallbackName || item.tag || `${rawType.toUpperCase()} ${server}:${port}`;
+  const rawNet = (trans.type || stream.network || item.network || item.net || 'tcp').toLowerCase();
+  const net = rawNet === 'splithttp' ? 'xhttp' : rawNet;
+  const security = (stream.security || item.security || '').toLowerCase();
+  const isTls = item.tls === true || security === 'tls' || security === 'reality';
+
+  const resolvedSni = item.servername || item.sni || tlsSettings.serverName || realitySettings.serverName || trans.host || item.host || server;
+  const resolvedNameCertVerify = item.nameCertVerify || item['name-cert-verify'] || tlsSettings.verifyPeerCertByName || '';
+  const resolvedClientFp = item.client_fingerprint || item.clientFingerprint || item.fp || tlsSettings.fingerprint || realitySettings.fingerprint || '';
+  const resolvedCertFp = item.pinSHA256 || item.pcs || tlsSettings.pinnedPeerCertSha256 || item.pinnedPeerCertSha256 || (item.tls === true ? item.fingerprint : '') || '';
+  const resolvedAlpn = item.alpn || tlsSettings.alpn;
+  const skipCertVerify = Boolean(item.skipCertVerify || item.skip_cert_verify || tlsSettings.allowInsecure);
+
+  if (rawType === 'vless') {
+    const uuid = item.uuid || item.id || (vnextUser && vnextUser.id) || settings.id;
+    if (!uuid) return null;
+    const flow = item.flow || (vnextUser && vnextUser.flow) || settings.flow || '';
+    const encryption = item.encryption || (vnextUser && vnextUser.encryption) || settings.encryption || '';
+
+    const proxy = { type: 'vless', name, server, port, uuid, udp: item.udp !== false };
+    if (flow) proxy.flow = flow;
+    if (isTls) {
+      proxy.tls = true;
+      proxy.servername = resolvedSni;
+      if (resolvedNameCertVerify) proxy.nameCertVerify = resolvedNameCertVerify;
+      if (resolvedClientFp) proxy.clientFingerprint = resolvedClientFp;
+      if (resolvedCertFp) proxy.fingerprint = resolvedCertFp;
+      if (skipCertVerify) proxy.skipCertVerify = true;
+    }
+    if (item.reality_opts || item.realityOpts || security === 'reality') {
+      const ro = item.reality_opts || item.realityOpts || realitySettings;
+      proxy.realityOpts = {
+        publicKey: ro.public_key || ro.publicKey || item.pbk || '',
+        shortId: ro.short_id || ro.shortId || item.sid || ''
+      };
+      if (ro.spider_x || ro.spiderX || item.spx) proxy.realityOpts.spiderX = ro.spider_x || ro.spiderX || item.spx;
+    }
+    if (resolvedAlpn) proxy.alpn = Array.isArray(resolvedAlpn) ? resolvedAlpn : [resolvedAlpn];
+    if (net === 'xhttp') {
+      proxy.network = 'xhttp';
+      const extraObj = trans.extra || item.extra || {};
+      proxy.xhttpOpts = buildXhttpOpts({
+        path: trans.path || item.path || '/',
+        host: trans.host || item.host || server,
+        mode: trans.mode || item.mode || '',
+        xPaddingBytes: trans.x_padding_bytes || trans.xPaddingBytes || item.x_padding_bytes || item.xPaddingBytes || ''
+      }, extraObj, server);
+      if (isTls && !proxy.alpn) proxy.alpn = ['h2'];
+    } else if (net === 'ws') {
+      proxy.network = 'ws';
+      proxy.wsOpts = { path: trans.path || item.path || '/' };
+      const wsHost = trans.host || (trans.headers && trans.headers.Host) || item.host;
+      if (wsHost) proxy.wsOpts.headers = { Host: wsHost };
+    } else if (net === 'grpc') {
+      proxy.network = 'grpc';
+      proxy.grpcOpts = { grpcServiceName: trans.service_name || trans.serviceName || item.serviceName || '' };
+    }
+    if (encryption && encryption !== 'none') proxy.encryption = encryption;
+    const pktEnc = item.packet_encoding || item.packetEncoding || (net === 'xhttp' || flow.includes('vision') ? 'xudp' : '');
+    if (pktEnc) proxy.packetEncoding = pktEnc;
+    return proxy;
+  }
+
+  if (rawType === 'vmess') {
+    const uuid = item.uuid || item.id || (vnextUser && vnextUser.id) || settings.id;
+    if (!uuid) return null;
+    const proxy = {
+      type: 'vmess',
+      name,
+      server,
+      port,
+      uuid,
+      alterId: parseInt(item.alterId || item.aid || (vnextUser && vnextUser.alterId), 10) || 0,
+      cipher: item.cipher || item.scy || (vnextUser && vnextUser.security) || 'auto',
+      udp: item.udp !== false
+    };
+    if (isTls) {
+      proxy.tls = true;
+      proxy.servername = resolvedSni;
+      if (resolvedNameCertVerify) proxy.nameCertVerify = resolvedNameCertVerify;
+      if (resolvedClientFp) proxy.clientFingerprint = resolvedClientFp;
+      if (resolvedCertFp) proxy.fingerprint = resolvedCertFp;
+      if (skipCertVerify) proxy.skipCertVerify = true;
+    }
+    if (resolvedAlpn) proxy.alpn = Array.isArray(resolvedAlpn) ? resolvedAlpn : [resolvedAlpn];
+    if (net === 'ws') {
+      proxy.network = 'ws';
+      proxy.wsOpts = { path: trans.path || item.path || '/' };
+      const wsHost = trans.host || (trans.headers && trans.headers.Host) || item.host;
+      if (wsHost) proxy.wsOpts.headers = { Host: wsHost };
+    } else if (net === 'grpc') {
+      proxy.network = 'grpc';
+      proxy.grpcOpts = { grpcServiceName: trans.service_name || trans.serviceName || item.serviceName || '' };
+    } else if (net === 'xhttp') {
+      proxy.network = 'xhttp';
+      proxy.xhttpOpts = {
+        path: trans.path || item.path || '/',
+        host: trans.host || item.host || server,
+        mode: trans.mode || item.mode || 'stream-up'
+      };
+      const padding = trans.x_padding_bytes || trans.xPaddingBytes;
+      if (padding) proxy.xhttpOpts.xPaddingBytes = padding;
+    }
+    return proxy;
+  }
+
+  if (rawType === 'trojan') {
+    const password = item.password || (srvObj && srvObj.password) || settings.password;
+    if (!password) return null;
+    const proxy = { type: 'trojan', name, server, port, password, udp: item.udp !== false };
+    proxy.sni = resolvedSni;
+    if (resolvedClientFp) proxy.clientFingerprint = resolvedClientFp;
+    if (resolvedCertFp) proxy.fingerprint = resolvedCertFp;
+    if (skipCertVerify) proxy.skipCertVerify = true;
+    if (resolvedAlpn) proxy.alpn = Array.isArray(resolvedAlpn) ? resolvedAlpn : [resolvedAlpn];
+    if (net === 'ws') {
+      proxy.network = 'ws';
+      proxy.wsOpts = { path: trans.path || item.path || '/' };
+      const wsHost = trans.host || (trans.headers && trans.headers.Host) || item.host;
+      if (wsHost) proxy.wsOpts.headers = { Host: wsHost };
+    } else if (net === 'grpc') {
+      proxy.network = 'grpc';
+      proxy.grpcOpts = { grpcServiceName: trans.service_name || trans.serviceName || item.serviceName || '' };
+    }
+    return proxy;
+  }
+
+  return null;
+}
+
+function parseUniversalConfigs(rawText) {
+  if (!rawText || !rawText.trim()) return [];
+  const results = [];
+  const text = rawText.trim();
+
+  if (text.startsWith('{') || text.startsWith('[')) {
+    try {
+      const parsedJson = JSON.parse(text);
+      const fallbackName = (!Array.isArray(parsedJson) && parsedJson.remarks) ? parsedJson.remarks : '';
+      const items = Array.isArray(parsedJson) ? parsedJson : (parsedJson.outbounds || [parsedJson]);
+      for (const item of items) {
+        const norm = normalizeJsonProxy(item, fallbackName);
+        if (norm) results.push(norm);
+      }
+    } catch (e) {}
+  }
+
+  const lines = text.split(/[\r\n]+/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    if (trimmed.startsWith('vless://')) {
+      const p = parseVlessLink(trimmed);
+      if (p) results.push(p);
+    } else if (trimmed.startsWith('vmess://')) {
+      const p = parseVmessLink(trimmed);
+      if (p) results.push(p);
+    } else if (trimmed.startsWith('trojan://')) {
+      const p = parseTrojanLink(trimmed);
+      if (p) results.push(p);
+    } else if (trimmed.startsWith('ss://')) {
+      const p = parseShadowsocksLink(trimmed);
+      if (p) results.push(p);
+    } else if (trimmed.startsWith('hysteria2://') || trimmed.startsWith('hy2://')) {
+      const p = parseHysteria2Link(trimmed);
+      if (p) results.push(p);
+    } else if (trimmed.startsWith('tuic://')) {
+      const p = parseTuicLink(trimmed);
+      if (p) results.push(p);
+    }
+  }
+
+  return results;
+}
+
+// --- Custom Bypass Validation ---
+
+function isValidIpv4(ip) {
+  const parts = ip.split('.');
+  return parts.length === 4 && parts.every(p => /^\d{1,3}$/.test(p) && Number(p) >= 0 && Number(p) <= 255);
+}
+
+function isValidIpv6(ip) {
+  if (!ip.includes(':') || /[^0-9a-fA-F:]/.test(ip)) return false;
+  const doubleColons = (ip.match(/::/g) || []).length;
+  if (doubleColons > 1) return false;
+  const groups = ip.split(':').filter(Boolean);
+  if (doubleColons === 0 && groups.length !== 8) return false;
+  if (doubleColons === 1 && groups.length > 7) return false;
+  return groups.every(g => /^[0-9a-fA-F]{1,4}$/.test(g));
+}
+
+function isValidHostname(host) {
+  if (!host || host.length > 253 || !host.includes('.')) return false;
+  const labels = host.split('.');
+  if (labels.some(l => !l || l.length > 63 || !/^[a-z0-9-]+$/i.test(l) || l.startsWith('-') || l.endsWith('-'))) {
+    return false;
+  }
+  const tld = labels[labels.length - 1];
+  return /^[a-z0-9]{2,}$/i.test(tld) && !/^\d+$/.test(tld);
+}
+
+function parseBypassEntry(raw) {
+  const trimmed = (raw || '').trim();
+  if (!trimmed || /[\s,]/.test(trimmed)) return null;
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const u = new URL(trimmed);
+      const host = u.hostname.replace(/\.$/, '').toLowerCase();
+      if (isValidIpv4(host)) return { rule: `IP-CIDR,${host}/32,DIRECT,no-resolve`, fakeIpFilter: null };
+      if (isValidHostname(host)) return { rule: `DOMAIN-SUFFIX,${host},DIRECT`, fakeIpFilter: `+.${host}` };
+      return null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  if (/^\d{1,3}(\.\d{1,3}){3}(\/\d{1,2})?$/.test(trimmed)) {
+    const [ip, maskStr] = trimmed.split('/');
+    if (!isValidIpv4(ip)) return null;
+    if (maskStr !== undefined) {
+      const mask = Number(maskStr);
+      if (!Number.isInteger(mask) || mask < 0 || mask > 32) return null;
+      return { rule: `IP-CIDR,${ip}/${mask},DIRECT,no-resolve`, fakeIpFilter: null };
+    }
+    return { rule: `IP-CIDR,${ip}/32,DIRECT,no-resolve`, fakeIpFilter: null };
+  }
+
+  if (trimmed.includes(':')) {
+    const [ip, maskStr] = trimmed.split('/');
+    if (!isValidIpv6(ip)) return null;
+    if (maskStr !== undefined) {
+      if (!/^\d{1,3}$/.test(maskStr) || Number(maskStr) < 0 || Number(maskStr) > 128) return null;
+      return { rule: `IP-CIDR6,${ip}/${maskStr},DIRECT,no-resolve`, fakeIpFilter: null };
+    }
+    return { rule: `IP-CIDR6,${ip}/128,DIRECT,no-resolve`, fakeIpFilter: null };
+  }
+
+  if (trimmed.startsWith('=')) {
+    const host = trimmed.slice(1).replace(/\.$/, '').toLowerCase();
+    return isValidHostname(host) ? { rule: `DOMAIN,${host},DIRECT`, fakeIpFilter: host } : null;
+  }
+
+  if (trimmed.includes('*') || trimmed.includes('?')) {
+    const wc = trimmed.replace(/\.$/, '').toLowerCase();
+    if (!wc.includes('.') || /[^a-z0-9.*?_-]/.test(wc)) return null;
+    return { rule: `DOMAIN-WILDCARD,${wc},DIRECT`, fakeIpFilter: wc };
+  }
+
+  const cleanHost = trimmed.replace(/^\+\./, '').replace(/\.$/, '').toLowerCase();
+  if (isValidHostname(cleanHost)) {
+    return { rule: `DOMAIN-SUFFIX,${cleanHost},DIRECT`, fakeIpFilter: `+.${cleanHost}` };
+  }
+  return null;
+}
+
+function collectCustomBypass(items) {
+  const rules = [];
+  const fakeIpFilters = [];
+  const seenRules = new Set();
+  const seenFilters = new Set();
+  for (const raw of items) {
+    const res = parseBypassEntry(raw);
+    if (res && !seenRules.has(res.rule)) {
+      seenRules.add(res.rule);
+      rules.push(res.rule);
+      if (res.fakeIpFilter && !seenFilters.has(res.fakeIpFilter)) {
+        seenFilters.add(res.fakeIpFilter);
+        fakeIpFilters.push(res.fakeIpFilter);
+      }
+    }
+  }
+  return { rules, fakeIpFilters };
+}
+
+// --- Clash YAML Serializer ---
+
+function escapeYamlStr(str) {
+  return String(str || '').replace(/"/g, '\\"');
+}
+
+function serializeProxyToClash(p) {
+  const safeName = escapeYamlStr(p.name);
+
+  if (p.type === 'vless') {
+    let res = `  - name: "${safeName}"
+    type: vless
+    server: ${p.server}
+    port: ${p.port}
+    uuid: ${p.uuid}
+    udp: true`;
+    if (p.flow) res += `\n    flow: ${p.flow}`;
+    if (p.tls) res += `\n    tls: true`;
+    if (p.servername) res += `\n    servername: ${p.servername}`;
+    if (p.nameCertVerify) res += `\n    name-cert-verify: ${p.nameCertVerify}`;
+    if (p.fingerprint) res += `\n    fingerprint: "${p.fingerprint}"`;
+    if (p.clientFingerprint) res += `\n    client-fingerprint: ${p.clientFingerprint}`;
+    if (p.skipCertVerify) res += `\n    skip-cert-verify: true`;
+    if (p.alpn && p.alpn.length) {
+      res += `\n    alpn: [${p.alpn.map(a => `"${a}"`).join(', ')}]`;
+    }
+    if (p.realityOpts) {
+      res += `\n    reality-opts:\n      public-key: ${p.realityOpts.publicKey}`;
+      if (p.realityOpts.shortId) res += `\n      short-id: ${p.realityOpts.shortId}`;
+      if (p.realityOpts.spiderX) res += `\n      spider-x: ${p.realityOpts.spiderX}`;
+    }
+    if (p.network) {
+      res += `\n    network: ${p.network}`;
+      if (p.network === 'ws' && p.wsOpts) {
+        res += `\n    ws-opts:\n      path: "${p.wsOpts.path || '/'}"`;
+        if (p.wsOpts.headers && p.wsOpts.headers.Host) {
+          res += `\n      headers:\n        Host: "${p.wsOpts.headers.Host}"`;
+        }
+      } else if (p.network === 'grpc' && p.grpcOpts) {
+        res += `\n    grpc-opts:\n      grpc-service-name: "${p.grpcOpts.grpcServiceName || ''}"`;
+      } else if (p.network === 'xhttp' && p.xhttpOpts) {
+        res += serializeXhttpOpts(p.xhttpOpts);
+      } else if (p.network === 'http' && p.httpOpts) {
+        res += `\n    http-opts:\n      path: ["${(p.httpOpts.path && p.httpOpts.path[0]) || '/'}"]`;
+        if (p.httpOpts.headers && p.httpOpts.headers.Host) {
+          res += `\n      headers:\n        Host: ["${p.httpOpts.headers.Host[0]}"]`;
+        }
+      } else if (p.network === 'h2' && p.h2Opts) {
+        res += `\n    h2-opts:\n      path: "${p.h2Opts.path || '/'}"`;
+        if (p.h2Opts.host && p.h2Opts.host.length) res += `\n      host: ["${p.h2Opts.host[0]}"]`;
+      }
+    }
+    if (p.encryption) res += `\n    encryption: "${p.encryption}"`;
+    if (p.packetEncoding) res += `\n    packet-encoding: ${p.packetEncoding}`;
+    return res;
+  }
+
+  if (p.type === 'vmess') {
+    let res = `  - name: "${safeName}"
+    type: vmess
+    server: ${p.server}
+    port: ${p.port}
+    uuid: ${p.uuid}
+    alterId: ${p.alterId || 0}
+    cipher: ${p.cipher || 'auto'}
+    udp: true`;
+    if (p.tls) res += `\n    tls: true`;
+    if (p.servername) res += `\n    servername: ${p.servername}`;
+    if (p.nameCertVerify) res += `\n    name-cert-verify: ${p.nameCertVerify}`;
+    if (p.fingerprint) res += `\n    fingerprint: "${p.fingerprint}"`;
+    if (p.clientFingerprint) res += `\n    client-fingerprint: ${p.clientFingerprint}`;
+    if (p.skipCertVerify) res += `\n    skip-cert-verify: true`;
+    if (p.alpn && p.alpn.length) {
+      res += `\n    alpn: [${p.alpn.map(a => `"${a}"`).join(', ')}]`;
+    }
+    if (p.network) {
+      res += `\n    network: ${p.network}`;
+      if (p.network === 'ws' && p.wsOpts) {
+        res += `\n    ws-opts:\n      path: "${p.wsOpts.path || '/'}"`;
+        if (p.wsOpts.headers && p.wsOpts.headers.Host) {
+          res += `\n      headers:\n        Host: "${p.wsOpts.headers.Host}"`;
+        }
+      } else if (p.network === 'grpc' && p.grpcOpts) {
+        res += `\n    grpc-opts:\n      grpc-service-name: "${p.grpcOpts.grpcServiceName || ''}"`;
+      } else if (p.network === 'xhttp' && p.xhttpOpts) {
+        res += serializeXhttpOpts(p.xhttpOpts);
+      }
+    }
+    if (p.packetEncoding) res += `\n    packet-encoding: ${p.packetEncoding}`;
+    return res;
+  }
+
+  if (p.type === 'trojan') {
+    let res = `  - name: "${safeName}"
+    type: trojan
+    server: ${p.server}
+    port: ${p.port}
+    password: "${escapeYamlStr(p.password)}"
+    udp: true`;
+    if (p.sni) res += `\n    sni: ${p.sni}`;
+    if (p.skipCertVerify) res += `\n    skip-cert-verify: true`;
+    if (p.fingerprint) res += `\n    fingerprint: "${p.fingerprint}"`;
+    if (p.clientFingerprint) res += `\n    client-fingerprint: ${p.clientFingerprint}`;
+    if (p.alpn && p.alpn.length) {
+      res += `\n    alpn: [${p.alpn.map(a => `"${a}"`).join(', ')}]`;
+    }
+    if (p.network) {
+      res += `\n    network: ${p.network}`;
+      if (p.network === 'ws' && p.wsOpts) {
+        res += `\n    ws-opts:\n      path: "${p.wsOpts.path || '/'}"`;
+        if (p.wsOpts.headers && p.wsOpts.headers.Host) {
+          res += `\n      headers:\n        Host: "${p.wsOpts.headers.Host}"`;
+        }
+      } else if (p.network === 'grpc' && p.grpcOpts) {
+        res += `\n    grpc-opts:\n      grpc-service-name: "${p.grpcOpts.grpcServiceName || ''}"`;
+      } else if (p.network === 'xhttp' && p.xhttpOpts) {
+        res += `\n    xhttp-opts:`;
+        if (p.xhttpOpts.path) res += `\n      path: "${p.xhttpOpts.path}"`;
+        if (p.xhttpOpts.host) res += `\n      host: "${p.xhttpOpts.host}"`;
+        if (p.xhttpOpts.mode) res += `\n      mode: ${p.xhttpOpts.mode}`;
+      }
+    }
+    return res;
+  }
+
+  if (p.type === 'ss') {
+    let res = `  - name: "${safeName}"
+    type: ss
+    server: ${p.server}
+    port: ${p.port}
+    cipher: ${p.cipher}
+    password: "${escapeYamlStr(p.password)}"
+    udp: true`;
+    if (p.plugin) {
+      res += `\n    plugin: ${p.plugin}`;
+      if (p.pluginOpts) {
+        res += `\n    plugin-opts:`;
+        for (const [k, v] of Object.entries(p.pluginOpts)) {
+          res += `\n      ${k}: ${typeof v === 'boolean' ? v : `"${v}"`}`;
+        }
+      }
+    }
+    return res;
+  }
+
+  if (p.type === 'hysteria2') {
+    let res = `  - name: "${safeName}"
+    type: hysteria2
+    server: ${p.server}
+    port: ${p.port}
+    password: "${escapeYamlStr(p.password)}"`;
+    if (p.sni) res += `\n    sni: ${p.sni}`;
+    if (p.obfs) {
+      res += `\n    obfs: ${p.obfs}`;
+      if (p.obfsPassword) res += `\n    obfs-password: "${escapeYamlStr(p.obfsPassword)}"`;
+    }
+    if (p.skipCertVerify) res += `\n    skip-cert-verify: true`;
+    return res;
+  }
+
+  if (p.type === 'tuic') {
+    let res = `  - name: "${safeName}"
+    type: tuic
+    server: ${p.server}
+    port: ${p.port}
+    uuid: ${p.uuid}
+    password: "${escapeYamlStr(p.password)}"
+    congestion-controller: ${p.congestionController || 'bbr'}
+    udp-relay-mode: ${p.udpRelayMode || 'native'}`;
+    if (p.sni) res += `\n    sni: ${p.sni}`;
+    if (p.alpn && p.alpn.length) {
+      res += `\n    alpn: [${p.alpn.map(a => `"${a}"`).join(', ')}]`;
+    }
+    return res;
+  }
+
+  return '';
+}
+
+function buildClashYaml({ proxies, enableIran, enableAuto, dnsMode, mainDns, proxyServerDns, bootstrapDns, directDns, customBypass }) {
+  const mode = dnsMode || 'redir-host-proxy';
+  const { rules: customBypassRules, fakeIpFilters: customFakeIpFilters } = collectCustomBypass(customBypass || []);
+
+  const formatList = (str, fallback) =>
+    (str || fallback).split(/[,\n]+/).map(d => d.trim()).filter(Boolean).map(d => `    - ${d}`).join('\n');
+
+  const proxyServerList = formatList(proxyServerDns, '1.1.1.1, 8.8.8.8');
+  const bootstrapList = formatList(bootstrapDns, '1.1.1.1, 1.0.0.1');
+  const directDnsFormatted = formatList(directDns, 'system');
+
+  const mainDnsList = (mainDns || 'https://my.ublockdns.com/b6xylfcw')
+    .split(/[,\n]+/).map(d => d.trim()).filter(Boolean);
+
+  const mainDnsFormatted = mode === 'redir-host-proxy'
+    ? mainDnsList.map(d => (d.includes('#') ? `    - '${d}'` : `    - '${d}#PROXY'`)).join('\n')
+    : mainDnsList.map(d => `    - ${d}`).join('\n');
+
+  const proxiesYaml = proxies.map(p => serializeProxyToClash(p)).filter(Boolean).join('\n\n');
+  const proxyListNames = proxies.map(p => `      - "${escapeYamlStr(p.name)}"`).join('\n');
+
+  let proxyGroupsYaml = `proxy-groups:
+  - name: "PROXY"
+    type: select
+    proxies:
+${proxyListNames}
+      - DIRECT`;
+
+  if (enableAuto && proxies.length > 1) {
+    proxyGroupsYaml += `\n
+  - name: "AUTO"
+    type: url-test
+    url: http://cp.cloudflare.com/generate_204
+    interval: 300
+    tolerance: 50
+    proxies:
+${proxyListNames}`;
+  }
+
+  const customBypassBlock = customBypassRules.length
+    ? '\n' + customBypassRules.map(r => `  - ${r}`).join('\n')
+    : '';
+
+  let ruleProvidersYaml = '';
+  let rulesYaml = '';
+
+  if (enableIran) {
+    ruleProvidersYaml = `rule-providers:
+  ads-persian:
+    type: http
+    behavior: domain
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/ads.yaml
+    path: ./ruleset/ads-persian.yaml
+    interval: 86400
+  ads-all:
+    type: http
+    behavior: domain
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/category-ads-all.yaml
+    path: ./ruleset/category-ads-all.yaml
+    interval: 86400
+  malware:
+    type: http
+    behavior: domain
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/malware.yaml
+    path: ./ruleset/malware.yaml
+    interval: 86400
+  phishing:
+    type: http
+    behavior: domain
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/phishing.yaml
+    path: ./ruleset/phishing.yaml
+    interval: 86400
+  cryptominers:
+    type: http
+    behavior: domain
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/cryptominers.yaml
+    path: ./ruleset/cryptominers.yaml
+    interval: 86400
+  apps:
+    type: http
+    behavior: classical
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/apps.yaml
+    path: ./ruleset/apps.yaml
+    interval: 86400
+  ir:
+    type: http
+    behavior: domain
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/ir.yaml
+    path: ./ruleset/ir.yaml
+    interval: 86400
+  arvancloud:
+    type: http
+    behavior: ipcidr
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/arvancloud.yaml
+    path: ./ruleset/arvancloud.yaml
+    interval: 86400
+  derakcloud:
+    type: http
+    behavior: ipcidr
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/derakcloud.yaml
+    path: ./ruleset/derakcloud.yaml
+    interval: 86400
+  iranserver:
+    type: http
+    behavior: ipcidr
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/iranserver.yaml
+    path: ./ruleset/iranserver.yaml
+    interval: 86400
+  parspack:
+    type: http
+    behavior: ipcidr
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/parspack.yaml
+    path: ./ruleset/parspack.yaml
+    interval: 86400
+  ircidr:
+    type: http
+    behavior: ipcidr
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/ircidr.yaml
+    path: ./ruleset/ircidr.yaml
+    interval: 86400
+  irasn:
+    type: http
+    behavior: classical
+    format: yaml
+    url: https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/irasn.yaml
+    path: ./ruleset/irasn.yaml
+    interval: 86400`;
+
+    rulesYaml = `rules:
+  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
+  - RULE-SET,ads-persian,REJECT
+  - RULE-SET,ads-all,REJECT
+  - RULE-SET,malware,REJECT
+  - RULE-SET,phishing,REJECT
+  - RULE-SET,cryptominers,REJECT${customBypassBlock}
+  - RULE-SET,apps,DIRECT
+  - RULE-SET,ir,DIRECT
+  - RULE-SET,arvancloud,DIRECT
+  - RULE-SET,derakcloud,DIRECT
+  - RULE-SET,iranserver,DIRECT
+  - RULE-SET,parspack,DIRECT
+  - RULE-SET,ircidr,DIRECT
+  - GEOIP,IR,DIRECT,no-resolve
+  - RULE-SET,irasn,DIRECT
+  - MATCH,PROXY`;
+  } else {
+    rulesYaml = `rules:
+  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,100.64.0.0/10,DIRECT,no-resolve${customBypassBlock}
+  - MATCH,PROXY`;
+  }
+
+  let dnsBlock = '';
+  if (mode === 'fake-ip') {
+    dnsBlock = `dns:
+  enable: true
+  respect-rules: true
+  ipv6: false
+  prefer-h3: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+
+  default-nameserver:
+${bootstrapList}
+
+  nameserver:
+${mainDnsFormatted}
+
+  proxy-server-nameserver:
+${proxyServerList}
+
+  direct-nameserver:
+${directDnsFormatted}
+
+  nameserver-policy:
+    '+.ir':
+      - system
+
+  fake-ip-filter:
+    - '*.lan'
+    - '*.local'
+    - 'localhost'
+    - '*.msftconnecttest.com'
+    - '*.msftncsi.com'
+    - '*.msidentity.com'
+    - 'captive.apple.com'
+    - '*.push.apple.com'
+    - 'stun.*'
+    - '+.stun.*.*'
+    - '+.stun.*.*.*'
+    - '+.stun.*.*.*.*'
+    - '+.stun.*.*.*.*.*'
+    - 'speedtest.net'${customFakeIpFilters.length ? '\n' + customFakeIpFilters.map(f => `    - '${f}'`).join('\n') : ''}`;
+  } else {
+    dnsBlock = `dns:
+  enable: true
+  respect-rules: true
+  ipv6: false
+  prefer-h3: false
+  enhanced-mode: redir-host
+
+  default-nameserver:
+${bootstrapList}
+
+  nameserver:
+${mainDnsFormatted}
+
+  proxy-server-nameserver:
+${proxyServerList}
+
+  direct-nameserver:
+${directDnsFormatted}
+
+  nameserver-policy:
+    '+.ir':
+      - system`;
+  }
+
+  return `# Universal Clash / Mihomo Configuration (Live Worker Subscription)
+# Iran routing + Adblocking: ${enableIran ? 'Enabled' : 'Disabled'}
+# DNS Resolution Mode: ${mode}
+
+mixed-port: 7890
+allow-lan: false
+bind-address: '*'
+mode: rule
+log-level: info
+unified-delay: true
+tcp-concurrent: true
+ipv6: false
+
+${dnsBlock}
+
+profile:
+  store-selected: true
+  store-fake-ip: ${mode === 'fake-ip'}
+
+proxies:
+${proxiesYaml}
+
+${proxyGroupsYaml}
+
+${ruleProvidersYaml ? ruleProvidersYaml + '\n\n' : ''}${rulesYaml}`;
+}
+
+// --- Interactive Subscription URL Builder UI (Electric Cyan #53EAFD Theme) ---
+
+function renderBuilderHtml(origin) {
+  return `<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Clash Subscription Builder — Cloudflare Worker</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Josefin+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root, [data-theme="dark"] {
+      --bg: #050505;
+      --surface-1: #0d1117;
+      --surface-2: rgba(255, 255, 255, 0.04);
+      --surface-3: rgba(255, 255, 255, 0.08);
+      --border: rgba(255, 255, 255, 0.1);
+      --border-strong: rgba(255, 255, 255, 0.22);
+      --primary: #53EAFD;
+      --primary-light: rgba(83, 234, 253, 0.14);
+      --text: #f3f4f6;
+      --text-secondary: #9ca3af;
+      --danger: #f87171;
+      --success: #34d399;
+    }
+    [data-theme="light"] {
+      --bg: #f1f5f9;
+      --surface-1: #ffffff;
+      --surface-2: rgba(0, 0, 0, 0.03);
+      --surface-3: rgba(0, 0, 0, 0.06);
+      --border: rgba(15, 23, 42, 0.12);
+      --border-strong: rgba(15, 23, 42, 0.25);
+      --primary: #0891b2;
+      --primary-light: rgba(8, 145, 178, 0.12);
+      --text: #0f172a;
+      --text-secondary: #475569;
+      --danger: #dc2626;
+      --success: #059669;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Josefin Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 2rem 1rem 3rem;
+      background-image: radial-gradient(circle at 15% 15%, rgba(83, 234, 253, 0.08), transparent 40%),
+                        radial-gradient(circle at 85% 80%, rgba(83, 234, 253, 0.06), transparent 45%);
+      transition: background 0.25s ease, color 0.25s ease;
+    }
+    .wrapper { max-width: 1060px; margin: 0 auto; }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+      margin-bottom: 1.75rem; flex-wrap: wrap;
+    }
+    .brand h1 {
+      font-size: 1.75rem; font-weight: 700; letter-spacing: 0.02em;
+      background: linear-gradient(135deg, var(--primary), #a5f3fc);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .brand p { color: var(--text-secondary); font-size: 0.9rem; margin-top: 0.3rem; }
+    .theme-btn {
+      background: var(--surface-2); border: 1px solid var(--border-strong); color: var(--text);
+      padding: 0.5rem 0.9rem; border-radius: 10px; cursor: pointer; font-family: inherit;
+      font-weight: 600; font-size: 0.85rem; transition: all 0.2s ease;
+    }
+    .theme-btn:hover { border-color: var(--primary); color: var(--primary); }
+    .grid {
+      display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 1.5rem; align-items: start;
+    }
+    @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+    .panel {
+      background: var(--surface-1); border: 1px solid var(--border); border-radius: 16px;
+      padding: 1.35rem; box-shadow: 0 12px 35px rgba(0, 0, 0, 0.22);
+    }
+    .section-title {
+      font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;
+      color: var(--primary); margin-bottom: 0.85rem;
+    }
+    .settings-card {
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px;
+      padding: 1rem; margin-bottom: 1rem;
+    }
+    .settings-card:last-child { margin-bottom: 0; }
+    .form-group { margin-bottom: 0.85rem; }
+    .form-group:last-child { margin-bottom: 0; }
+    .form-label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.4rem; }
+    .hint { display: block; font-size: 0.75rem; color: var(--text-secondary); margin-top: 0.32rem; line-height: 1.4; }
+    .modern-input, .modern-select, .url-output {
+      width: 100%; background: var(--surface-2); border: 1px solid var(--border-strong);
+      border-radius: 10px; padding: 0.65rem 0.85rem; color: var(--text); font-family: inherit;
+      font-size: 0.88rem; outline: none; transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    .modern-select option { background: var(--surface-1); color: var(--text); }
+    .modern-input:focus, .modern-select:focus, .url-output:focus {
+      border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-light);
+    }
+    .url-output {
+      min-height: 112px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.8rem; line-height: 1.5; word-break: break-all;
+    }
+    .check-row {
+      display: flex; align-items: center; gap: 0.65rem; cursor: pointer; font-size: 0.9rem;
+      margin-bottom: 0.7rem; user-select: none;
+    }
+    .check-row input[type="checkbox"] {
+      width: 17px; height: 17px; accent-color: var(--primary); cursor: pointer;
+    }
+    .btn-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.6rem; margin-top: 0.85rem; }
+    @media (max-width: 560px) { .btn-row { grid-template-columns: 1fr; } }
+    .btn {
+      border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text);
+      padding: 0.68rem 0.9rem; border-radius: 10px; font-family: inherit; font-weight: 600;
+      font-size: 0.84rem; cursor: pointer; text-align: center; text-decoration: none;
+      display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem;
+      transition: all 0.2s ease;
+    }
+    .btn-primary {
+      background: var(--primary); color: #050505; border-color: var(--primary);
+      box-shadow: 0 4px 16px rgba(83, 234, 253, 0.25);
+    }
+    .btn-primary:hover { filter: brightness(1.06); transform: translateY(-1px); }
+    .btn:hover:not(.btn-primary) { border-color: var(--primary); color: var(--primary); }
+    .btn.disabled { opacity: 0.45; pointer-events: none; }
+    .bypass-header { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.5rem; }
+    .badge {
+      font-size: 0.72rem; font-weight: 600; color: var(--primary); background: var(--primary-light);
+      border: 1px solid rgba(83, 234, 253, 0.3); padding: 0.18rem 0.55rem; border-radius: 999px;
+    }
+    .icon-btn {
+      width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--border-strong);
+      background: var(--surface-2); color: var(--text); font-size: 1.05rem; font-weight: 700;
+      cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .icon-btn.add:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-light); }
+    .icon-btn.rem:hover { border-color: var(--danger); color: var(--danger); background: rgba(248, 113, 113, 0.12); }
+    .bypass-list { display: flex; flex-direction: column; gap: 0.5rem; }
+    .bypass-row-main { display: flex; align-items: center; gap: 0.45rem; }
+    .pill {
+      font-size: 0.68rem; font-weight: 600; padding: 0.2rem 0.45rem; border-radius: 6px;
+      border: 1px solid var(--border); background: var(--surface-2); color: var(--text-secondary);
+      white-space: nowrap; flex-shrink: 0;
+    }
+    .pill.valid { color: var(--primary); border-color: rgba(83, 234, 253, 0.35); background: var(--primary-light); }
+    .pill.invalid { color: var(--danger); border-color: rgba(248, 113, 113, 0.4); background: rgba(248, 113, 113, 0.1); }
+    .is-invalid { border-color: var(--danger) !important; }
+    .err-msg { font-size: 0.72rem; color: var(--danger); margin-top: 0.2rem; display: block; }
+    .hidden { display: none !important; }
+    .toast {
+      position: fixed; bottom: 20px; right: 20px; padding: 0.75rem 1.1rem; border-radius: 10px;
+      background: var(--primary); color: #050505; font-weight: 700; font-size: 0.85rem;
+      box-shadow: 0 8px 25px rgba(0, 0, 0, 0.35); opacity: 0; transform: translateY(10px);
+      transition: all 0.25s ease; pointer-events: none; z-index: 999;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+  </style>
+</head>
+<body>
+  <div class="wrapper">
+    <div class="topbar">
+      <div class="brand">
+        <h1>Clash Meta Subscription Worker</h1>
+        <p>Convert any V2Ray / Xray subscription to Clash Meta YAML in real time with v2rayNG User-Agent &amp; quota headers</p>
+      </div>
+      <button type="button" id="themeToggleBtn" class="theme-btn">Toggle Theme</button>
+    </div>
+
+    <div class="grid">
+      <div class="panel">
+        <div class="section-title">1. Source Subscription &amp; Output Link</div>
+        <div class="settings-card">
+          <div class="form-group">
+            <label class="form-label" for="subUrlInput">V2Ray / Xray Subscription URL</label>
+            <input type="url" id="subUrlInput" class="modern-input" placeholder="https://panel.example.com/sub/your-token..." autocomplete="off" spellcheck="false" />
+            <small class="hint">Worker fetches this URL with <code>User-Agent: v2rayNG/1.8.29</code> and forwards quota/expiry headers.</small>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="uaPreset">Upstream User-Agent</label>
+            <select id="uaPreset" class="modern-select">
+              <option value="v2rayNG/1.8.29" selected>v2rayNG/1.8.29 (Default)</option>
+              <option value="v2rayN/6.60">v2rayN/6.60</option>
+              <option value="HiddifyNext/2.5.7">HiddifyNext/2.5.7</option>
+              <option value="Shadowrocket/2.2.50">Shadowrocket/2.2.50</option>
+              <option value="NekoBox/1.3.4">NekoBox/1.3.4</option>
+              <option value="SFA/1.10.0">Sing-box (SFA/1.10.0)</option>
+              <option value="custom">Custom User-Agent...</option>
+            </select>
+          </div>
+          <div id="customUaGroup" class="form-group hidden">
+            <label class="form-label" for="customUaInput">Custom User-Agent String</label>
+            <input type="text" id="customUaInput" class="modern-input" placeholder="e.g. v2rayNG/1.9.10" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="secretKeyInput">Access Key (Optional)</label>
+            <input type="text" id="secretKeyInput" class="modern-input" placeholder="Only needed if SECRET_KEY is set in Worker Variables" autocomplete="off" spellcheck="false" />
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <div class="form-group">
+            <label class="form-label" for="generatedUrlOutput">Generated Clash Subscription URL</label>
+            <textarea id="generatedUrlOutput" class="url-output" readonly placeholder="Paste your V2Ray subscription URL above to generate your live Clash URL..."></textarea>
+            <small class="hint">Paste this generated link into Clash Verge, Flclash, Mihomo Party, or ClashMetaForAndroid Profiles.</small>
+          </div>
+          <div class="btn-row">
+            <button type="button" id="copyUrlBtn" class="btn btn-primary disabled">Copy Link</button>
+            <a id="openClashBtn" class="btn disabled" href="#">Open in Clash</a>
+            <a id="previewYamlBtn" class="btn disabled" href="#" target="_blank" rel="noopener">Preview YAML</a>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="section-title">2. Clash Routing, DNS &amp; Bypass</div>
+        <div class="settings-card">
+          <label class="check-row">
+            <input type="checkbox" id="enableIranBypass" checked />
+            <span>Route Iran Traffic DIRECT &amp; Block Ads (Chocolate4U)</span>
+          </label>
+          <label class="check-row" style="margin-bottom: 0;">
+            <input type="checkbox" id="enableAutoGroup" checked />
+            <span>Include AUTO Group (Lowest Latency URL-Test)</span>
+          </label>
+        </div>
+
+        <div class="settings-card">
+          <div class="form-group">
+            <label class="form-label" for="dnsMode">DNS Resolution Mode</label>
+            <select id="dnsMode" class="modern-select">
+              <option value="redir-host-proxy" selected>Redir-Host via Proxy Tunnel (#PROXY / respect-rules)</option>
+              <option value="fake-ip">Fake-IP (Zero DNS Leak, Remote Server DNS)</option>
+              <option value="redir-host-direct">Redir-Host Direct (Local Encrypted DoH)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="dnsProvider">DNS Provider &amp; Protocol</label>
+            <select id="dnsProvider" class="modern-select">
+              <option value="nextdns" selected>NextDNS Profile (DoH Ad/Tracker Blocking)</option>
+              <option value="controld">Control D + Hagezi Ultimate (76.76.2.2)</option>
+              <option value="cloudflare">Cloudflare DoH (1.1.1.1)</option>
+              <option value="cloudflare-dot">Cloudflare DoT (tls://1.1.1.1)</option>
+              <option value="quad9">Quad9 DoH</option>
+              <option value="google">Google DoH</option>
+              <option value="adguard">AdGuard DoH</option>
+              <option value="adguard-doq">AdGuard DoQ (quic://)</option>
+              <option value="custom">Custom DNS URL / IP</option>
+            </select>
+          </div>
+          <div id="customDnsFields" class="hidden">
+            <div class="form-group">
+              <label class="form-label" for="customDnsInput">Custom Main DNS</label>
+              <input type="text" id="customDnsInput" class="modern-input" placeholder="https://... or tls://... or 1.1.1.1" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="proxyDnsInput">Proxy Server DNS (Bootstrap)</label>
+              <input type="text" id="proxyDnsInput" class="modern-input" value="1.1.1.1, 8.8.8.8" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="bootstrapInput">Bootstrap Nameserver</label>
+              <input type="text" id="bootstrapInput" class="modern-input" value="1.1.1.1, 1.0.0.1" />
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <div class="bypass-header">
+            <span class="form-label" style="margin: 0;">Custom Bypass Rules (DIRECT)</span>
+            <div style="display:flex; align-items:center; gap:0.45rem;">
+              <span class="badge" id="bypassBadge">0 active</span>
+              <button type="button" id="addBypassBtn" class="icon-btn add" title="Add IP, Domain, or URL">+</button>
+            </div>
+          </div>
+          <small class="hint" style="margin-bottom: 0.6rem;">Add IPs, CIDRs, domains, wildcards, or URLs to route DIRECT.</small>
+          <div id="bypassList" class="bypass-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="toast" class="toast">Copied!</div>
+
+  <script>
+    (function() {
+      var WORKER_ORIGIN = ${JSON.stringify(origin)};
+      var STORAGE_KEY = 'clashWorkerBuilderPrefs';
+
+      function el(id) { return document.getElementById(id); }
+      function showToast(msg) {
+        var t = el('toast');
+        t.textContent = msg;
+        t.classList.add('show');
+        setTimeout(function() { t.classList.remove('show'); }, 2200);
+      }
+
+      // Theme
+      try {
+        var savedTheme = localStorage.getItem('theme') || 'dark';
+        document.documentElement.setAttribute('data-theme', savedTheme);
+      } catch (e) {}
+      el('themeToggleBtn').addEventListener('click', function() {
+        var cur = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', cur);
+        try { localStorage.setItem('theme', cur); } catch (e) {}
+      });
+
+      // Bypass validation (matches worker backend)
+      function isValidIpv4(ip) {
+        var parts = ip.split('.');
+        return parts.length === 4 && parts.every(function(p) { return /^\\d{1,3}$/.test(p) && Number(p) >= 0 && Number(p) <= 255; });
+      }
+      function isValidIpv6(ip) {
+        if (ip.indexOf(':') === -1 || /[^0-9a-fA-F:]/.test(ip)) return false;
+        var dc = (ip.match(/::/g) || []).length;
+        if (dc > 1) return false;
+        var g = ip.split(':').filter(Boolean);
+        if (dc === 0 && g.length !== 8) return false;
+        if (dc === 1 && g.length > 7) return false;
+        return g.every(function(x) { return /^[0-9a-fA-F]{1,4}$/.test(x); });
+      }
+      function isValidHost(h) {
+        if (!h || h.length > 253 || h.indexOf('.') === -1) return false;
+        var labels = h.split('.');
+        for (var i = 0; i < labels.length; i++) {
+          var l = labels[i];
+          if (!l || l.length > 63 || !/^[a-z0-9-]+$/i.test(l) || l.charAt(0) === '-' || l.charAt(l.length - 1) === '-') return false;
+        }
+        var tld = labels[labels.length - 1];
+        return /^[a-z0-9]{2,}$/i.test(tld) && !/^\\d+$/.test(tld);
+      }
+      function validateBypass(raw) {
+        var s = (raw || '').trim();
+        if (!s) return { empty: true };
+        if (/[\\s,]/.test(s)) return { error: 'One entry per box (no spaces or commas)' };
+        if (/^https?:\\/\\//i.test(s)) {
+          try {
+            var u = new URL(s);
+            var h = u.hostname.replace(/\\.$/, '').toLowerCase();
+            if (isValidIpv4(h)) return { valid: s, badge: 'IPv4' };
+            if (isValidHost(h)) return { valid: s, badge: 'URL->Domain' };
+            return { error: 'Invalid hostname in URL' };
+          } catch (e) { return { error: 'Invalid URL' }; }
+        }
+        if (/^\\d{1,3}(\\.\\d{1,3}){3}(\\/\\d{1,2})?$/.test(s)) {
+          var p = s.split('/');
+          if (!isValidIpv4(p[0])) return { error: 'Invalid IPv4 (0-255)' };
+          if (p[1] !== undefined && (Number(p[1]) < 0 || Number(p[1]) > 32)) return { error: 'Invalid CIDR (0-32)' };
+          return { valid: s, badge: p[1] !== undefined ? 'CIDR' : 'IPv4' };
+        }
+        if (s.indexOf(':') !== -1) {
+          var p6 = s.split('/');
+          if (!isValidIpv6(p6[0])) return { error: 'Invalid IPv6' };
+          if (p6[1] !== undefined && (!/^\\d{1,3}$/.test(p6[1]) || Number(p6[1]) < 0 || Number(p6[1]) > 128)) return { error: 'Invalid IPv6 CIDR (0-128)' };
+          return { valid: s, badge: 'IPv6' };
+        }
+        if (s.charAt(0) === '=') {
+          var eh = s.slice(1).replace(/\\.$/, '').toLowerCase();
+          return isValidHost(eh) ? { valid: s, badge: 'Exact' } : { error: 'Invalid exact domain' };
+        }
+        if (s.indexOf('*') !== -1 || s.indexOf('?') !== -1) {
+          var wc = s.replace(/\\.$/, '').toLowerCase();
+          return (wc.indexOf('.') !== -1 && !/[^a-z0-9.*?_-]/.test(wc)) ? { valid: s, badge: 'Wildcard' } : { error: 'Invalid wildcard' };
+        }
+        var ch = s.replace(/^\\+\\./, '').replace(/\\.$/, '').toLowerCase();
+        return isValidHost(ch) ? { valid: s, badge: 'Domain' } : { error: 'Invalid IP, CIDR, domain, or URL' };
+      }
+
+      var bypassList = el('bypassList');
+      function getValidBypassEntries() {
+        var inputs = bypassList.querySelectorAll('.b-inp');
+        var list = [];
+        for (var i = 0; i < inputs.length; i++) {
+          var res = validateBypass(inputs[i].value);
+          if (res.valid) list.push(res.valid);
+        }
+        return list;
+      }
+      function getRawBypassValues() {
+        var inputs = bypassList.querySelectorAll('.b-inp');
+        var list = [];
+        for (var i = 0; i < inputs.length; i++) list.push(inputs[i].value);
+        return list;
+      }
+
+      function addBypassRow(val, shouldFocus) {
+        var row = document.createElement('div');
+        row.className = 'bypass-row';
+        row.innerHTML =
+          '<div class="bypass-row-main">' +
+            '<input type="text" class="modern-input b-inp" placeholder="e.g. 1.2.3.4, 10.20.0.0/16, https://site.com, *.ir" autocomplete="off" spellcheck="false" />' +
+            '<span class="pill">Empty</span>' +
+            '<button type="button" class="icon-btn rem" title="Remove">−</button>' +
+          '</div>' +
+          '<span class="err-msg hidden"></span>';
+        var inp = row.querySelector('.b-inp');
+        var pill = row.querySelector('.pill');
+        var err = row.querySelector('.err-msg');
+        var rem = row.querySelector('.rem');
+        inp.value = val || '';
+
+        function refreshRow() {
+          var r = validateBypass(inp.value);
+          inp.classList.remove('is-invalid');
+          pill.classList.remove('valid', 'invalid');
+          if (r.empty) {
+            pill.textContent = 'Empty';
+            err.classList.add('hidden');
+          } else if (r.error) {
+            inp.classList.add('is-invalid');
+            pill.classList.add('invalid');
+            pill.textContent = 'Invalid';
+            err.textContent = r.error;
+            err.classList.remove('hidden');
+          } else {
+            pill.classList.add('valid');
+            pill.textContent = r.badge;
+            err.classList.add('hidden');
+          }
+          el('bypassBadge').textContent = getValidBypassEntries().length + ' active';
+          buildFinalUrl();
+          savePrefs();
+        }
+
+        inp.addEventListener('input', refreshRow);
+        rem.addEventListener('click', function() {
+          if (bypassList.querySelectorAll('.bypass-row').length > 1) {
+            row.remove();
+            el('bypassBadge').textContent = getValidBypassEntries().length + ' active';
+            buildFinalUrl();
+            savePrefs();
+          } else {
+            inp.value = '';
+            refreshRow();
+          }
+        });
+        bypassList.appendChild(row);
+        refreshRow();
+        if (shouldFocus) inp.focus();
+      }
+
+      function savePrefs() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify({
+            subUrl: el('subUrlInput').value,
+            uaPreset: el('uaPreset').value,
+            customUa: el('customUaInput').value,
+            secretKey: el('secretKeyInput').value,
+            iran: el('enableIranBypass').checked,
+            auto: el('enableAutoGroup').checked,
+            dnsMode: el('dnsMode').value,
+            dnsProvider: el('dnsProvider').value,
+            customDns: el('customDnsInput').value,
+            proxyDns: el('proxyDnsInput').value,
+            bootstrap: el('bootstrapInput').value,
+            bypass: getRawBypassValues()
+          }));
+        } catch (e) {}
+      }
+
+      function syncCustomDnsVisibility() {
+        var isCustom = el('dnsProvider').value === 'custom';
+        el('customDnsFields').classList.toggle('hidden', !isCustom);
+        var isCustomUa = el('uaPreset').value === 'custom';
+        el('customUaGroup').classList.toggle('hidden', !isCustomUa);
+      }
+
+      function buildFinalUrl() {
+        var subUrl = el('subUrlInput').value.trim();
+        var outEl = el('generatedUrlOutput');
+        var copyBtn = el('copyUrlBtn');
+        var openBtn = el('openClashBtn');
+        var prevBtn = el('previewYamlBtn');
+
+        if (!subUrl || !/^https?:\\/\\//i.test(subUrl)) {
+          outEl.value = '';
+          copyBtn.classList.add('disabled');
+          openBtn.classList.add('disabled');
+          prevBtn.classList.add('disabled');
+          openBtn.href = '#';
+          prevBtn.href = '#';
+          return;
+        }
+
+        var params = new URLSearchParams();
+        params.set('url', subUrl);
+
+        var dnsProv = el('dnsProvider').value;
+        if (dnsProv === 'custom') {
+          var cDns = el('customDnsInput').value.trim();
+          if (cDns) params.set('dns', cDns);
+          var pDns = el('proxyDnsInput').value.trim();
+          if (pDns) params.set('proxyDns', pDns);
+          var bDns = el('bootstrapInput').value.trim();
+          if (bDns) params.set('bootstrap', bDns);
+        } else {
+          params.set('dns', dnsProv);
+        }
+
+        params.set('dnsMode', el('dnsMode').value);
+        params.set('iran', el('enableIranBypass').checked ? '1' : '0');
+        params.set('auto', el('enableAutoGroup').checked ? '1' : '0');
+
+        var bypassItems = getValidBypassEntries();
+        if (bypassItems.length) {
+          params.set('bypass', bypassItems.join(','));
+        }
+
+        var uaPreset = el('uaPreset').value;
+        var resolvedUa = uaPreset === 'custom' ? el('customUaInput').value.trim() : uaPreset;
+        if (resolvedUa && resolvedUa !== 'v2rayNG/1.8.29') {
+          params.set('ua', resolvedUa);
+        }
+
+        var key = el('secretKeyInput').value.trim();
+        if (key) params.set('key', key);
+
+        var finalUrl = WORKER_ORIGIN + '/?' + params.toString();
+        outEl.value = finalUrl;
+        copyBtn.classList.remove('disabled');
+        openBtn.classList.remove('disabled');
+        prevBtn.classList.remove('disabled');
+        openBtn.href = 'clash://install-config?url=' + encodeURIComponent(finalUrl);
+        prevBtn.href = finalUrl;
+      }
+
+      // Restore prefs
+      var initialBypass = [''];
+      try {
+        var rawPrefs = localStorage.getItem(STORAGE_KEY);
+        if (rawPrefs) {
+          var p = JSON.parse(rawPrefs);
+          if (p.subUrl) el('subUrlInput').value = p.subUrl;
+          if (p.uaPreset) el('uaPreset').value = p.uaPreset;
+          if (p.customUa) el('customUaInput').value = p.customUa;
+          if (p.secretKey) el('secretKeyInput').value = p.secretKey;
+          if (typeof p.iran === 'boolean') el('enableIranBypass').checked = p.iran;
+          if (typeof p.auto === 'boolean') el('enableAutoGroup').checked = p.auto;
+          if (p.dnsMode) el('dnsMode').value = p.dnsMode;
+          if (p.dnsProvider) el('dnsProvider').value = p.dnsProvider;
+          if (p.customDns) el('customDnsInput').value = p.customDns;
+          if (p.proxyDns) el('proxyDnsInput').value = p.proxyDns;
+          if (p.bootstrap) el('bootstrapInput').value = p.bootstrap;
+          if (Array.isArray(p.bypass) && p.bypass.length) initialBypass = p.bypass;
+        }
+      } catch (e) {}
+
+      syncCustomDnsVisibility();
+      initialBypass.forEach(function(v) { addBypassRow(v, false); });
+
+      el('addBypassBtn').addEventListener('click', function() { addBypassRow('', true); savePrefs(); });
+      ['subUrlInput', 'customUaInput', 'secretKeyInput', 'customDnsInput', 'proxyDnsInput', 'bootstrapInput'].forEach(function(id) {
+        el(id).addEventListener('input', function() { buildFinalUrl(); savePrefs(); });
+      });
+      ['uaPreset', 'enableIranBypass', 'enableAutoGroup', 'dnsMode', 'dnsProvider'].forEach(function(id) {
+        el(id).addEventListener('change', function() { syncCustomDnsVisibility(); buildFinalUrl(); savePrefs(); });
+      });
+
+      el('copyUrlBtn').addEventListener('click', function() {
+        var txt = el('generatedUrlOutput').value;
+        if (!txt) return;
+        navigator.clipboard.writeText(txt).then(function() {
+          showToast('Subscription URL copied!');
+        }).catch(function() {
+          el('generatedUrlOutput').select();
+          document.execCommand('copy');
+          showToast('Subscription URL copied!');
+        });
+      });
+
+      buildFinalUrl();
+    })();
+  </script>
+</body>
+</html>`;
+}
+
+// --- Cloudflare Worker Entrypoint ---
+
+export default {
+  async fetch(request, env) {
+    const reqUrl = new URL(request.url);
+    const params = reqUrl.searchParams;
+
+    const targetSubUrl = (params.get('url') || (env && env.SUB_URL) || '').trim();
+    if (!targetSubUrl) {
+      return new Response(renderBuilderHtml(reqUrl.origin), {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' }
+      });
+    }
+
+    // Optional private access protection via Cloudflare Worker Environment Secret (SECRET_KEY)
+    if (env && env.SECRET_KEY) {
+      const providedKey = params.get('key') || '';
+      if (providedKey !== env.SECRET_KEY) {
+        return new Response('Unauthorized: Invalid or missing ?key= parameter.', { status: 401 });
+      }
+    }
+
+    let parsedTarget;
+    try {
+      parsedTarget = new URL(targetSubUrl);
+      if (!['http:', 'https:'].includes(parsedTarget.protocol)) {
+        return new Response('Invalid subscription URL protocol (only http/https allowed).', { status: 400 });
+      }
+    } catch (e) {
+      return new Response('Invalid ?url= parameter.', { status: 400 });
+    }
+
+    const upstreamUa = params.get('ua') || DEFAULT_USER_AGENT;
+    let upstreamRes;
+    try {
+      upstreamRes = await fetch(parsedTarget.toString(), {
+        method: 'GET',
+        redirect: 'follow',
+        headers: {
+          'User-Agent': upstreamUa,
+          'Accept': '*/*'
+        }
+      });
+    } catch (err) {
+      return new Response(`Upstream fetch failed: ${err.message}`, { status: 502 });
+    }
+
+    if (!upstreamRes.ok) {
+      return new Response(`Upstream subscription returned HTTP ${upstreamRes.status}`, { status: 502 });
+    }
+
+    const rawBody = await upstreamRes.text();
+    const decodedText = maybeDecodeSubscriptionBody(rawBody);
+    const rawProxies = parseUniversalConfigs(decodedText);
+
+    if (!rawProxies.length) {
+      return new Response('No valid proxy nodes found in upstream subscription.', { status: 422 });
+    }
+
+    // Deduplicate proxy names
+    const nameCountMap = {};
+    const proxies = rawProxies.map(p => {
+      let baseName = p.name || `${p.type.toUpperCase()} ${p.server}:${p.port}`;
+      if (nameCountMap[baseName]) {
+        nameCountMap[baseName] += 1;
+        baseName = `${baseName} ${nameCountMap[baseName]}`;
+      } else {
+        nameCountMap[baseName] = 1;
+      }
+      return { ...p, name: baseName };
+    });
+
+    const dnsParam = (params.get('dns') || 'nextdns').trim();
+    const preset = DNS_PRESETS[dnsParam.toLowerCase()];
+    const mainDns = preset ? preset.main : dnsParam;
+    const proxyServerDns = params.get('proxyDns') || (preset ? preset.proxyServer : '1.1.1.1, 8.8.8.8');
+    const bootstrapDns = params.get('bootstrap') || (preset ? preset.bootstrap : '1.1.1.1, 1.0.0.1');
+    const directDns = params.get('directDns') || 'system';
+    const dnsMode = ['fake-ip', 'redir-host-proxy', 'redir-host-direct'].includes(params.get('dnsMode'))
+      ? params.get('dnsMode')
+      : 'redir-host-proxy';
+
+    const enableIran = params.get('iran') !== '0';
+    const enableAuto = params.get('auto') !== '0';
+    const bypassRaw = params.getAll('bypass').flatMap(v => v.split(',')).map(s => s.trim()).filter(Boolean);
+
+    const yamlOutput = buildClashYaml({
+      proxies,
+      enableIran,
+      enableAuto,
+      dnsMode,
+      mainDns,
+      proxyServerDns,
+      bootstrapDns,
+      directDns,
+      customBypass: bypassRaw
+    });
+
+    // Forward subscription quota, expiry, title, and update interval headers to Clash client
+    const outHeaders = new Headers({
+      'content-type': 'text/yaml; charset=utf-8',
+      'cache-control': 'no-store'
+    });
+
+    const passthroughHeaders = [
+      'subscription-userinfo',
+      'profile-update-interval',
+      'profile-title',
+      'content-disposition',
+      'profile-web-page-url'
+    ];
+    for (const h of passthroughHeaders) {
+      const val = upstreamRes.headers.get(h);
+      if (val) outHeaders.set(h, val);
+    }
+
+    return new Response(yamlOutput, { status: 200, headers: outHeaders });
+  }
+};

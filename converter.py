@@ -321,6 +321,189 @@ def parse_openvpn(raw_text: str) -> List[Dict[str, Any]]:
     }]
 
 # --- 3. VLESS Parser ---
+# --- Shared XHTTP Extra / XMUX / DownloadSettings Helpers ---
+
+def _extract_reuse_settings(xmux: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(xmux, dict):
+        return None
+    mapped: Dict[str, Any] = {}
+    key_map = [
+        ('max-concurrency', ('maxConcurrency', 'max_concurrency', 'max-concurrency')),
+        ('max-connections', ('maxConnections', 'max_connections', 'max-connections')),
+        ('c-max-reuse-times', ('cMaxReuseTimes', 'c_max_reuse_times', 'c-max-reuse-times')),
+        ('h-max-request-times', ('hMaxRequestTimes', 'h_max_request_times', 'h-max-request-times')),
+        ('h-max-reusable-secs', ('hMaxReusableSecs', 'h_max_reusable_secs', 'h-max-reusable-secs')),
+        ('h-keep-alive-period', ('hKeepAlivePeriod', 'h_keep_alive_period', 'h-keep-alive-period')),
+    ]
+    for yaml_key, aliases in key_map:
+        for alias in aliases:
+            val = xmux.get(alias)
+            if val is not None and val != '':
+                mapped[yaml_key] = val
+                break
+    return mapped or None
+
+
+def _extract_download_settings(ds_raw: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(ds_raw, dict):
+        return None
+    xhttp_part = ds_raw.get('xhttpSettings') or ds_raw.get('xHTTPSettings') or ds_raw
+    tls_part = ds_raw.get('tlsSettings') or ds_raw
+    reality_part = ds_raw.get('realitySettings') or {}
+    extra_part = xhttp_part.get('extra') or ds_raw.get('extra') or {}
+
+    ds: Dict[str, Any] = {}
+    if xhttp_part.get('path'):
+        ds['path'] = xhttp_part['path']
+    if xhttp_part.get('host'):
+        ds['host'] = xhttp_part['host']
+    if isinstance(xhttp_part.get('headers'), dict) and xhttp_part['headers']:
+        ds['headers'] = xhttp_part['headers']
+
+    ds_reuse = _extract_reuse_settings(
+        extra_part.get('xmux') or extra_part.get('reuseSettings') or extra_part.get('reuse-settings')
+        or ds_raw.get('reuseSettings') or ds_raw.get('reuse-settings')
+    )
+    if ds_reuse:
+        ds['reuse_settings'] = ds_reuse
+
+    ds_server = ds_raw.get('address') or ds_raw.get('server')
+    if ds_server:
+        ds['server'] = ds_server
+    if ds_raw.get('port'):
+        try:
+            ds['port'] = int(ds_raw['port'])
+        except (ValueError, TypeError):
+            pass
+
+    sec = str(ds_raw.get('security', '')).lower()
+    if ds_raw.get('tls') is True or sec in ('tls', 'reality'):
+        ds['tls'] = True
+        if tls_part.get('alpn'):
+            alpn_val = tls_part['alpn']
+            ds['alpn'] = alpn_val if isinstance(alpn_val, list) else [a.strip() for a in str(alpn_val).split(',') if a.strip()]
+        cfp = tls_part.get('fingerprint') or tls_part.get('clientFingerprint') or tls_part.get('client-fingerprint') or reality_part.get('fingerprint')
+        if cfp:
+            ds['client_fingerprint'] = cfp
+        sni = tls_part.get('serverName') or tls_part.get('servername') or tls_part.get('sni') or reality_part.get('serverName')
+        if sni:
+            ds['servername'] = sni
+        ncv = tls_part.get('verifyPeerCertByName') or tls_part.get('nameCertVerify') or tls_part.get('name-cert-verify')
+        if ncv:
+            ds['name_cert_verify'] = ncv
+        fp = tls_part.get('pinnedPeerCertSha256') or tls_part.get('pinSHA256') or (tls_part.get('fingerprint') if ds_raw.get('tls') is True else '')
+        if fp:
+            ds['fingerprint'] = fp
+        if tls_part.get('allowInsecure') or tls_part.get('skipCertVerify') or tls_part.get('skip-cert-verify'):
+            ds['skip_cert_verify'] = True
+        if sec == 'reality' or reality_part.get('publicKey'):
+            ds['reality_opts'] = {
+                'public_key': reality_part.get('publicKey') or reality_part.get('public-key') or '',
+                'short_id': reality_part.get('shortId') or reality_part.get('short-id') or ''
+            }
+            if reality_part.get('spiderX') or reality_part.get('spider-x'):
+                ds['reality_opts']['spider_x'] = reality_part.get('spiderX') or reality_part.get('spider-x')
+    return ds or None
+
+
+def _build_xhttp_opts(path: str, host: str, mode: str, x_padding: str, extra_obj: Any, fallback_host: str) -> Dict[str, Any]:
+    extra = extra_obj if isinstance(extra_obj, dict) else {}
+    opts: Dict[str, Any] = {
+        'path': path or '/',
+        'host': host or fallback_host
+    }
+    raw_mode = (mode or extra.get('mode') or '').lower()
+    if raw_mode and raw_mode != 'auto':
+        opts['mode'] = raw_mode
+    pad = x_padding or extra.get('xPaddingBytes') or extra.get('x_padding_bytes') or extra.get('x-padding-bytes') or ''
+    if pad:
+        opts['x_padding_bytes'] = pad
+
+    min_iv = extra.get('scMinPostsIntervalMs') if extra.get('scMinPostsIntervalMs') is not None else extra.get('sc-min-posts-interval-ms')
+    if min_iv is not None and min_iv != '':
+        opts['sc_min_posts_interval_ms'] = int(min_iv)
+
+    max_pb = extra.get('scMaxEachPostBytes') if extra.get('scMaxEachPostBytes') is not None else extra.get('sc-max-each-post-bytes')
+    if max_pb is not None and max_pb != '':
+        opts['sc_max_each_post_bytes'] = int(max_pb)
+
+    reuse = _extract_reuse_settings(extra.get('xmux') or extra.get('reuseSettings') or extra.get('reuse-settings'))
+    if reuse:
+        opts['reuse_settings'] = reuse
+
+    dl = _extract_download_settings(extra.get('downloadSettings') or extra.get('download-settings'))
+    if dl:
+        opts['download_settings'] = dl
+    return opts
+
+
+def _serialize_xhttp_opts(xo: Dict[str, Any]) -> str:
+    res = "\n    xhttp-opts:"
+    if xo.get('path'):
+        res += f'\n      path: "{xo["path"]}"'
+    if xo.get('host'):
+        res += f'\n      host: "{xo["host"]}"'
+    if xo.get('mode'):
+        res += f'\n      mode: {xo["mode"]}'
+    if xo.get('x_padding_bytes'):
+        res += f'\n      x-padding-bytes: "{xo["x_padding_bytes"]}"'
+    if xo.get('sc_max_each_post_bytes') is not None:
+        res += f'\n      sc-max-each-post-bytes: {xo["sc_max_each_post_bytes"]}'
+    if xo.get('sc_min_posts_interval_ms') is not None:
+        res += f'\n      sc-min-posts-interval-ms: {xo["sc_min_posts_interval_ms"]}'
+
+    def _append_reuse(reuse: Dict[str, Any], indent: str) -> str:
+        r_out = f"\n{indent}reuse-settings:"
+        for k, v in reuse.items():
+            val_str = str(v) if isinstance(v, (int, float)) else f'"{v}"'
+            r_out += f"\n{indent}  {k}: {val_str}"
+        return r_out
+
+    if xo.get('reuse_settings'):
+        res += _append_reuse(xo['reuse_settings'], '      ')
+
+    if xo.get('download_settings'):
+        ds = xo['download_settings']
+        res += "\n      download-settings:"
+        if ds.get('path'):
+            res += f'\n        path: "{ds["path"]}"'
+        if ds.get('host'):
+            res += f'\n        host: "{ds["host"]}"'
+        if ds.get('headers'):
+            res += "\n        headers:"
+            for hk, hv in ds['headers'].items():
+                res += f'\n          {hk}: "{hv}"'
+        if ds.get('reuse_settings'):
+            res += _append_reuse(ds['reuse_settings'], '        ')
+        if ds.get('server'):
+            res += f'\n        server: {ds["server"]}'
+        if ds.get('port'):
+            res += f'\n        port: {ds["port"]}'
+        if ds.get('tls'):
+            res += "\n        tls: true"
+        if ds.get('alpn'):
+            alpn_items = ', '.join([f'"{a}"' for a in ds['alpn']])
+            res += f'\n        alpn: [{alpn_items}]'
+        if ds.get('client_fingerprint'):
+            res += f'\n        client-fingerprint: {ds["client_fingerprint"]}'
+        if ds.get('servername'):
+            res += f'\n        servername: {ds["servername"]}'
+        if ds.get('name_cert_verify'):
+            res += f'\n        name-cert-verify: {ds["name_cert_verify"]}'
+        if ds.get('fingerprint'):
+            res += f'\n        fingerprint: "{ds["fingerprint"]}"'
+        if ds.get('skip_cert_verify'):
+            res += "\n        skip-cert-verify: true"
+        if ds.get('reality_opts'):
+            ro = ds['reality_opts']
+            res += f'\n        reality-opts:\n          public-key: {ro.get("public_key", "")}'
+            if ro.get('short_id'):
+                res += f'\n          short-id: {ro["short_id"]}'
+            if ro.get('spider_x'):
+                res += f'\n          spider-x: {ro["spider_x"]}'
+    return res
+
+
 def parse_vless(link: str) -> Optional[Dict[str, Any]]:
     try:
         u = urlparse(link)
@@ -402,15 +585,14 @@ def parse_vless(link: str) -> Optional[Dict[str, Any]]:
                 proxy['grpc_opts'] = {'grpc_service_name': service_name or path}
         elif network == 'xhttp':
             proxy['network'] = 'xhttp'
-            x_mode = qs.get('mode', [''])[0] or extra_obj.get('mode', 'stream-up')
-            x_padding = qs.get('xPaddingBytes', [''])[0] or qs.get('x_padding_bytes', [''])[0] or extra_obj.get('xPaddingBytes') or extra_obj.get('x_padding_bytes') or ''
-            proxy['xhttp_opts'] = {
-                'path': path or '/',
-                'host': host or server,
-                'mode': x_mode
-            }
-            if x_padding:
-                proxy['xhttp_opts']['x_padding_bytes'] = x_padding
+            proxy['xhttp_opts'] = _build_xhttp_opts(
+                path,
+                host,
+                qs.get('mode', [''])[0],
+                qs.get('xPaddingBytes', [''])[0] or qs.get('x_padding_bytes', [''])[0],
+                extra_obj,
+                server
+            )
             if is_tls and 'alpn' not in proxy:
                 proxy['alpn'] = ['h2']
         elif network in ('http', 'h2'):
@@ -767,15 +949,15 @@ def normalize_json_proxy(item: Dict[str, Any], fallback_name: str = "") -> Optio
 
         if net == 'xhttp':
             proxy['network'] = 'xhttp'
-            extra_obj = trans.get('extra') or {}
-            proxy['xhttp_opts'] = {
-                'path': trans.get('path') or item.get('path') or '/',
-                'host': trans.get('host') or item.get('host') or server,
-                'mode': trans.get('mode') or item.get('mode') or extra_obj.get('mode') or 'stream-up'
-            }
-            padding = trans.get('x_padding_bytes') or trans.get('xPaddingBytes') or item.get('x_padding_bytes') or item.get('xPaddingBytes') or extra_obj.get('xPaddingBytes') or extra_obj.get('x_padding_bytes')
-            if padding:
-                proxy['xhttp_opts']['x_padding_bytes'] = padding
+            extra_obj = trans.get('extra') or item.get('extra') or {}
+            proxy['xhttp_opts'] = _build_xhttp_opts(
+                trans.get('path') or item.get('path') or '/',
+                trans.get('host') or item.get('host') or server,
+                trans.get('mode') or item.get('mode') or '',
+                trans.get('x_padding_bytes') or trans.get('xPaddingBytes') or item.get('x_padding_bytes') or item.get('xPaddingBytes') or '',
+                extra_obj,
+                server
+            )
             if is_tls and 'alpn' not in proxy:
                 proxy['alpn'] = ['h2']
         elif net == 'ws':
@@ -1032,16 +1214,7 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
             elif p['network'] == 'grpc' and p.get('grpc_opts'):
                 res += f"""\n    grpc-opts:\n      grpc-service-name: "{p['grpc_opts'].get('grpc_service_name', '')}\""""
             elif p['network'] == 'xhttp' and p.get('xhttp_opts'):
-                xo = p['xhttp_opts']
-                res += f"""\n    xhttp-opts:"""
-                if xo.get('path'):
-                    res += f"""\n      path: "{xo['path']}\""""
-                if xo.get('host'):
-                    res += f"""\n      host: "{xo['host']}\""""
-                if xo.get('mode'):
-                    res += f"""\n      mode: {xo['mode']}"""
-                if xo.get('x_padding_bytes'):
-                    res += f"""\n      x-padding-bytes: "{xo['x_padding_bytes']}\""""
+                res += _serialize_xhttp_opts(p['xhttp_opts'])
             elif p['network'] in ('http', 'h2') and p.get('http_opts'):
                 ho = p['http_opts']
                 p_path = ho.get('path', ['/'])[0]
@@ -1087,16 +1260,7 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
             elif p['network'] == 'grpc' and p.get('grpc_opts'):
                 res += f"""\n    grpc-opts:\n      grpc-service-name: "{p['grpc_opts'].get('grpc_service_name', '')}\""""
             elif p['network'] == 'xhttp' and p.get('xhttp_opts'):
-                xo = p['xhttp_opts']
-                res += f"""\n    xhttp-opts:"""
-                if xo.get('path'):
-                    res += f"""\n      path: "{xo['path']}\""""
-                if xo.get('host'):
-                    res += f"""\n      host: "{xo['host']}\""""
-                if xo.get('mode'):
-                    res += f"""\n      mode: {xo['mode']}"""
-                if xo.get('x_padding_bytes'):
-                    res += f"""\n      x-padding-bytes: "{xo['x_padding_bytes']}\""""
+                res += _serialize_xhttp_opts(p['xhttp_opts'])
 
         if p.get('packet_encoding'):
             res += f"""\n    packet-encoding: {p['packet_encoding']}"""
@@ -1131,16 +1295,7 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
             elif p['network'] == 'grpc' and p.get('grpc_opts'):
                 res += f"""\n    grpc-opts:\n      grpc-service-name: "{p['grpc_opts'].get('grpc_service_name', '')}\""""
             elif p['network'] == 'xhttp' and p.get('xhttp_opts'):
-                xo = p['xhttp_opts']
-                res += f"""\n    xhttp-opts:"""
-                if xo.get('path'):
-                    res += f"""\n      path: "{xo['path']}\""""
-                if xo.get('host'):
-                    res += f"""\n      host: "{xo['host']}\""""
-                if xo.get('mode'):
-                    res += f"""\n      mode: {xo['mode']}"""
-                if xo.get('x_padding_bytes'):
-                    res += f"""\n      x-padding-bytes: "{xo['x_padding_bytes']}\""""
+                res += _serialize_xhttp_opts(p['xhttp_opts'])
 
         return res
 

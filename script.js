@@ -1153,6 +1153,152 @@ function parseOpenVpnConfigs(rawText) {
     return configs;
 }
 
+// --- Shared XHTTP Extra / XMUX / DownloadSettings Helpers ---
+
+function extractReuseSettings(xmux) {
+    if (!xmux || typeof xmux !== 'object') return null;
+    const mapped = {};
+    const mapKeys = [
+        ['maxConcurrency', 'max-concurrency', ['maxConcurrency', 'max_concurrency', 'max-concurrency']],
+        ['maxConnections', 'max-connections', ['maxConnections', 'max_connections', 'max-connections']],
+        ['cMaxReuseTimes', 'c-max-reuse-times', ['cMaxReuseTimes', 'c_max_reuse_times', 'c-max-reuse-times']],
+        ['hMaxRequestTimes', 'h-max-request-times', ['hMaxRequestTimes', 'h_max_request_times', 'h-max-request-times']],
+        ['hMaxReusableSecs', 'h-max-reusable-secs', ['hMaxReusableSecs', 'h_max_reusable_secs', 'h-max-reusable-secs']],
+        ['hKeepAlivePeriod', 'h-keep-alive-period', ['hKeepAlivePeriod', 'h_keep_alive_period', 'h-keep-alive-period']]
+    ];
+    for (const [, yamlKey, aliases] of mapKeys) {
+        for (const a of aliases) {
+            if (xmux[a] !== undefined && xmux[a] !== '') {
+                mapped[yamlKey] = xmux[a];
+                break;
+            }
+        }
+    }
+    return Object.keys(mapped).length ? mapped : null;
+}
+
+function extractDownloadSettings(dsRaw) {
+    if (!dsRaw || typeof dsRaw !== 'object') return null;
+    const xhttpPart = dsRaw.xhttpSettings || dsRaw.xHTTPSettings || dsRaw;
+    const tlsPart = dsRaw.tlsSettings || dsRaw;
+    const realityPart = dsRaw.realitySettings || {};
+    const extraPart = xhttpPart.extra || dsRaw.extra || {};
+
+    const ds = {};
+    if (xhttpPart.path) ds.path = xhttpPart.path;
+    if (xhttpPart.host) ds.host = xhttpPart.host;
+    if (xhttpPart.headers && typeof xhttpPart.headers === 'object') ds.headers = xhttpPart.headers;
+
+    const dsReuse = extractReuseSettings(extraPart.xmux || extraPart.reuseSettings || extraPart['reuse-settings'] || dsRaw.reuseSettings || dsRaw['reuse-settings']);
+    if (dsReuse) ds.reuseSettings = dsReuse;
+
+    const dsServer = dsRaw.address || dsRaw.server;
+    const dsPort = parseInt(dsRaw.port, 10);
+    if (dsServer) ds.server = dsServer;
+    if (!isNaN(dsPort) && dsPort > 0) ds.port = dsPort;
+
+    const sec = (dsRaw.security || '').toLowerCase();
+    const hasTls = dsRaw.tls === true || sec === 'tls' || sec === 'reality';
+    if (hasTls) {
+        ds.tls = true;
+        if (tlsPart.alpn) ds.alpn = Array.isArray(tlsPart.alpn) ? tlsPart.alpn : String(tlsPart.alpn).split(',').map(s => s.trim()).filter(Boolean);
+        const cfp = tlsPart.fingerprint || tlsPart.clientFingerprint || tlsPart['client-fingerprint'] || realityPart.fingerprint;
+        if (cfp) ds.clientFingerprint = cfp;
+        const sni = tlsPart.serverName || tlsPart.servername || tlsPart.sni || realityPart.serverName;
+        if (sni) ds.servername = sni;
+        const ncv = tlsPart.verifyPeerCertByName || tlsPart.nameCertVerify || tlsPart['name-cert-verify'];
+        if (ncv) ds.nameCertVerify = ncv;
+        const fp = tlsPart.pinnedPeerCertSha256 || tlsPart.pinSHA256 || (dsRaw.tls === true ? tlsPart.fingerprint : '');
+        if (fp) ds.fingerprint = fp;
+        if (tlsPart.allowInsecure || tlsPart.skipCertVerify || tlsPart['skip-cert-verify']) ds.skipCertVerify = true;
+        if (sec === 'reality' || realityPart.publicKey) {
+            ds.realityOpts = {
+                publicKey: realityPart.publicKey || realityPart['public-key'] || '',
+                shortId: realityPart.shortId || realityPart['short-id'] || ''
+            };
+            if (realityPart.spiderX || realityPart['spider-x']) ds.realityOpts.spiderX = realityPart.spiderX || realityPart['spider-x'];
+        }
+    }
+    return Object.keys(ds).length ? ds : null;
+}
+
+function buildXhttpOpts({ path, host, mode, xPaddingBytes }, extraObj, fallbackHost) {
+    const extra = extraObj && typeof extraObj === 'object' ? extraObj : {};
+    const opts = {
+        path: path || '/',
+        host: host || fallbackHost
+    };
+    const rawMode = (mode || extra.mode || '').toLowerCase();
+    if (rawMode && rawMode !== 'auto') {
+        opts.mode = rawMode;
+    }
+    const pad = xPaddingBytes || extra.xPaddingBytes || extra.x_padding_bytes || extra['x-padding-bytes'] || '';
+    if (pad) opts.xPaddingBytes = pad;
+
+    const minInterval = extra.scMinPostsIntervalMs ?? extra['sc-min-posts-interval-ms'];
+    if (minInterval !== undefined && minInterval !== '') opts.scMinPostsIntervalMs = Number(minInterval);
+
+    const maxPostBytes = extra.scMaxEachPostBytes ?? extra['sc-max-each-post-bytes'];
+    if (maxPostBytes !== undefined && maxPostBytes !== '') opts.scMaxEachPostBytes = Number(maxPostBytes);
+
+    const reuse = extractReuseSettings(extra.xmux || extra.reuseSettings || extra['reuse-settings']);
+    if (reuse) opts.reuseSettings = reuse;
+
+    const dl = extractDownloadSettings(extra.downloadSettings || extra['download-settings']);
+    if (dl) opts.downloadSettings = dl;
+
+    return opts;
+}
+
+function serializeXhttpOpts(xo) {
+    let out = `\n    xhttp-opts:`;
+    if (xo.path) out += `\n      path: "${xo.path}"`;
+    if (xo.host) out += `\n      host: "${xo.host}"`;
+    if (xo.mode) out += `\n      mode: ${xo.mode}`;
+    if (xo.xPaddingBytes) out += `\n      x-padding-bytes: "${xo.xPaddingBytes}"`;
+    if (xo.scMaxEachPostBytes !== undefined) out += `\n      sc-max-each-post-bytes: ${xo.scMaxEachPostBytes}`;
+    if (xo.scMinPostsIntervalMs !== undefined) out += `\n      sc-min-posts-interval-ms: ${xo.scMinPostsIntervalMs}`;
+
+    const appendReuse = (reuse, indent) => {
+        let rOut = `\n${indent}reuse-settings:`;
+        for (const [k, v] of Object.entries(reuse)) {
+            rOut += `\n${indent}  ${k}: ${typeof v === 'number' ? v : `"${v}"`}`;
+        }
+        return rOut;
+    };
+
+    if (xo.reuseSettings) out += appendReuse(xo.reuseSettings, '      ');
+
+    if (xo.downloadSettings) {
+        const ds = xo.downloadSettings;
+        out += `\n      download-settings:`;
+        if (ds.path) out += `\n        path: "${ds.path}"`;
+        if (ds.host) out += `\n        host: "${ds.host}"`;
+        if (ds.headers && Object.keys(ds.headers).length) {
+            out += `\n        headers:`;
+            for (const [hk, hv] of Object.entries(ds.headers)) {
+                out += `\n          ${hk}: "${hv}"`;
+            }
+        }
+        if (ds.reuseSettings) out += appendReuse(ds.reuseSettings, '        ');
+        if (ds.server) out += `\n        server: ${ds.server}`;
+        if (ds.port) out += `\n        port: ${ds.port}`;
+        if (ds.tls) out += `\n        tls: true`;
+        if (ds.alpn && ds.alpn.length) out += `\n        alpn: [${ds.alpn.map(a => `"${a}"`).join(', ')}]`;
+        if (ds.clientFingerprint) out += `\n        client-fingerprint: ${ds.clientFingerprint}`;
+        if (ds.servername) out += `\n        servername: ${ds.servername}`;
+        if (ds.nameCertVerify) out += `\n        name-cert-verify: ${ds.nameCertVerify}`;
+        if (ds.fingerprint) out += `\n        fingerprint: "${ds.fingerprint}"`;
+        if (ds.skipCertVerify) out += `\n        skip-cert-verify: true`;
+        if (ds.realityOpts) {
+            out += `\n        reality-opts:\n          public-key: ${ds.realityOpts.publicKey}`;
+            if (ds.realityOpts.shortId) out += `\n          short-id: ${ds.realityOpts.shortId}`;
+            if (ds.realityOpts.spiderX) out += `\n          spider-x: ${ds.realityOpts.spiderX}`;
+        }
+    }
+    return out;
+}
+
 // 2. VLESS Parser
 function parseVlessLink(link) {
     try {
@@ -1243,16 +1389,12 @@ function parseVlessLink(link) {
             }
         } else if (network === 'xhttp') {
             proxy.network = 'xhttp';
-            const xMode = params.get('mode') || extraObj.mode || 'stream-up';
-            const xPadding = params.get('xPaddingBytes') || params.get('x_padding_bytes') || extraObj.xPaddingBytes || extraObj.x_padding_bytes || '';
-            proxy.xhttpOpts = {
-                path: path || '/',
-                host: host || server,
-                mode: xMode
-            };
-            if (xPadding) {
-                proxy.xhttpOpts.xPaddingBytes = xPadding;
-            }
+            proxy.xhttpOpts = buildXhttpOpts({
+                path,
+                host,
+                mode: params.get('mode') || '',
+                xPaddingBytes: params.get('xPaddingBytes') || params.get('x_padding_bytes') || ''
+            }, extraObj, server);
             if (isTls && !proxy.alpn) {
                 proxy.alpn = ['h2'];
             }
@@ -1640,6 +1782,7 @@ function normalizeJsonProxy(item, fallbackName = '') {
     const isTls = item.tls === true || security === 'tls' || security === 'reality';
 
     const resolvedSni = item.servername || item.sni || tlsSettings.serverName || realitySettings.serverName || trans.host || item.host || server;
+    const resolvedNameCertVerify = item.nameCertVerify || item['name-cert-verify'] || tlsSettings.verifyPeerCertByName || '';
     const resolvedClientFp = item.client_fingerprint || item.clientFingerprint || item.fp || tlsSettings.fingerprint || realitySettings.fingerprint || '';
     const resolvedCertFp = item.pinSHA256 || item.pcs || tlsSettings.pinnedPeerCertSha256 || item.pinnedPeerCertSha256 || (item.tls === true ? item.fingerprint : '') || '';
     const resolvedAlpn = item.alpn || tlsSettings.alpn;
@@ -1663,6 +1806,7 @@ function normalizeJsonProxy(item, fallbackName = '') {
         if (isTls) {
             proxy.tls = true;
             proxy.servername = resolvedSni;
+            if (resolvedNameCertVerify) proxy.nameCertVerify = resolvedNameCertVerify;
             if (resolvedClientFp) proxy.clientFingerprint = resolvedClientFp;
             if (resolvedCertFp) proxy.fingerprint = resolvedCertFp;
             if (skipCertVerify) proxy.skipCertVerify = true;
@@ -1682,14 +1826,13 @@ function normalizeJsonProxy(item, fallbackName = '') {
         }
         if (net === 'xhttp') {
             proxy.network = 'xhttp';
-            const extraObj = trans.extra || {};
-            proxy.xhttpOpts = {
+            const extraObj = trans.extra || item.extra || {};
+            proxy.xhttpOpts = buildXhttpOpts({
                 path: trans.path || item.path || '/',
                 host: trans.host || item.host || server,
-                mode: trans.mode || item.mode || extraObj.mode || 'stream-up'
-            };
-            const padding = trans.x_padding_bytes || trans.xPaddingBytes || item.x_padding_bytes || item.xPaddingBytes || extraObj.xPaddingBytes || extraObj.x_padding_bytes;
-            if (padding) proxy.xhttpOpts.xPaddingBytes = padding;
+                mode: trans.mode || item.mode || '',
+                xPaddingBytes: trans.x_padding_bytes || trans.xPaddingBytes || item.x_padding_bytes || item.xPaddingBytes || ''
+            }, extraObj, server);
             if (isTls && !proxy.alpn) proxy.alpn = ['h2'];
         } else if (net === 'ws') {
             proxy.network = 'ws';
@@ -1726,6 +1869,7 @@ function normalizeJsonProxy(item, fallbackName = '') {
         if (isTls) {
             proxy.tls = true;
             proxy.servername = resolvedSni;
+            if (resolvedNameCertVerify) proxy.nameCertVerify = resolvedNameCertVerify;
             if (resolvedClientFp) proxy.clientFingerprint = resolvedClientFp;
             if (resolvedCertFp) proxy.fingerprint = resolvedCertFp;
             if (skipCertVerify) proxy.skipCertVerify = true;
@@ -1965,6 +2109,7 @@ function serializeProxyToClash(p) {
         if (p.flow) res += `\n    flow: ${p.flow}`;
         if (p.tls) res += `\n    tls: true`;
         if (p.servername) res += `\n    servername: ${p.servername}`;
+        if (p.nameCertVerify) res += `\n    name-cert-verify: ${p.nameCertVerify}`;
         if (p.fingerprint) res += `\n    fingerprint: "${p.fingerprint}"`;
         if (p.clientFingerprint) res += `\n    client-fingerprint: ${p.clientFingerprint}`;
         if (p.skipCertVerify) res += `\n    skip-cert-verify: true`;
@@ -1994,11 +2139,7 @@ function serializeProxyToClash(p) {
                 res += `\n    grpc-opts:
       grpc-service-name: "${p.grpcOpts.grpcServiceName || ''}"`;
             } else if (p.network === 'xhttp' && p.xhttpOpts) {
-                res += `\n    xhttp-opts:`;
-                if (p.xhttpOpts.path) res += `\n      path: "${p.xhttpOpts.path}"`;
-                if (p.xhttpOpts.host) res += `\n      host: "${p.xhttpOpts.host}"`;
-                if (p.xhttpOpts.mode) res += `\n      mode: ${p.xhttpOpts.mode}`;
-                if (p.xhttpOpts.xPaddingBytes) res += `\n      x-padding-bytes: "${p.xhttpOpts.xPaddingBytes}"`;
+                res += serializeXhttpOpts(p.xhttpOpts);
             } else if (p.network === 'http' && p.httpOpts) {
                 res += `\n    http-opts:
       path: ["${(p.httpOpts.path && p.httpOpts.path[0]) || '/'}"]`;
@@ -2038,6 +2179,7 @@ function serializeProxyToClash(p) {
 
         if (p.tls) res += `\n    tls: true`;
         if (p.servername) res += `\n    servername: ${p.servername}`;
+        if (p.nameCertVerify) res += `\n    name-cert-verify: ${p.nameCertVerify}`;
         if (p.fingerprint) res += `\n    fingerprint: "${p.fingerprint}"`;
         if (p.clientFingerprint) res += `\n    client-fingerprint: ${p.clientFingerprint}`;
         if (p.skipCertVerify) res += `\n    skip-cert-verify: true`;
@@ -2060,11 +2202,7 @@ function serializeProxyToClash(p) {
                 res += `\n    grpc-opts:
       grpc-service-name: "${p.grpcOpts.grpcServiceName || ''}"`;
             } else if (p.network === 'xhttp' && p.xhttpOpts) {
-                res += `\n    xhttp-opts:`;
-                if (p.xhttpOpts.path) res += `\n      path: "${p.xhttpOpts.path}"`;
-                if (p.xhttpOpts.host) res += `\n      host: "${p.xhttpOpts.host}"`;
-                if (p.xhttpOpts.mode) res += `\n      mode: ${p.xhttpOpts.mode}`;
-                if (p.xhttpOpts.xPaddingBytes) res += `\n      x-padding-bytes: "${p.xhttpOpts.xPaddingBytes}"`;
+                res += serializeXhttpOpts(p.xhttpOpts);
             }
         }
 
@@ -2106,11 +2244,7 @@ function serializeProxyToClash(p) {
                 res += `\n    grpc-opts:
       grpc-service-name: "${p.grpcOpts.grpcServiceName || ''}"`;
             } else if (p.network === 'xhttp' && p.xhttpOpts) {
-                res += `\n    xhttp-opts:`;
-                if (p.xhttpOpts.path) res += `\n      path: "${p.xhttpOpts.path}"`;
-                if (p.xhttpOpts.host) res += `\n      host: "${p.xhttpOpts.host}"`;
-                if (p.xhttpOpts.mode) res += `\n      mode: ${p.xhttpOpts.mode}`;
-                if (p.xhttpOpts.xPaddingBytes) res += `\n      x-padding-bytes: "${p.xhttpOpts.xPaddingBytes}"`;
+                res += serializeXhttpOpts(p.xhttpOpts);
             }
         }
 
