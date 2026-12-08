@@ -268,6 +268,30 @@
                         </div>
                     </div>
                 </div>
+
+                <!-- WireGuard Clash Output Mode (Independent Card, Shown Only When WG Detected in Clash Mode) -->
+                <div class="settings-card wg-mode-card hidden" id="wgClashModeCard">
+                    <div class="settings-group-title" style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;">
+                        <span>WireGuard Output Mode</span>
+                        <span class="wg-count-badge" id="wgCountBadge"></span>
+                    </div>
+                    <div class="wg-segmented-control" role="tablist" aria-label="WireGuard Output Mode">
+                        <button type="button" class="wg-seg-btn active" id="wgModeStandardBtn" data-mode="standard">Standard WG</button>
+                        <button type="button" class="wg-seg-btn" id="wgModeAmneziaBtn" data-mode="amnezia">AmneziaWG</button>
+                        <button type="button" class="wg-seg-btn hidden" id="wgModeCustomBtn" data-mode="custom">Per-Node</button>
+                    </div>
+                    <small id="wgModeHint" class="setting-hint" style="display:block;margin-top:0.55rem;">Clean standard WireGuard output (no amnezia-wg-option).</small>
+                    <div id="wgPerNodeSection" class="wg-per-node-section hidden">
+                        <div class="wg-per-node-header">
+                            <span class="wg-per-node-title">Per-Node Selection</span>
+                            <div class="wg-bulk-actions">
+                                <button type="button" id="wgAllStandardBtn" class="modern-secondary-btn wg-bulk-btn">All Standard</button>
+                                <button type="button" id="wgAllAmneziaBtn" class="modern-secondary-btn wg-bulk-btn">All AmneziaWG</button>
+                            </div>
+                        </div>
+                        <div id="wgNodesList" class="wg-nodes-list"></div>
+                    </div>
+                </div>
             </div>
 
             <!-- WireGuard / AmneziaWG / Wiresock IPv4 DNS Settings -->
@@ -313,36 +337,6 @@
                 <div class="dpi-accordion-body" id="dpiAccordionBody">
                     <div class="dpi-accordion-inner">
                         <div class="musor1">
-                <div class="settings-card hidden" id="wgClashModeCard">
-                    <div class="settings-group-title">WireGuard Output Mode (Clash)</div>
-                    <div class="radio-group-vertical">
-                        <label class="radio-option-item">
-                          <div class="checkbox modern-radio">
-                            <input type="radio" id="wgModeStandard" name="wgClashMode" value="standard" class="radio" checked/>
-                            <span class="radio-fakeradio"></span>
-                            <span class="option-label">Standard WireGuard (Default — No Amnezia)</span>
-                          </div>
-                        </label>
-                        <label class="radio-option-item">
-                          <div class="checkbox modern-radio">
-                            <input type="radio" id="wgModeAmnezia" name="wgClashMode" value="amnezia" class="radio"/>
-                            <span class="radio-fakeradio"></span>
-                            <span class="option-label">AmneziaWG Obfuscation</span>
-                          </div>
-                        </label>
-                    </div>
-                    <div id="wgPerNodeSection" class="wg-per-node-section hidden">
-                        <div class="wg-per-node-header">
-                            <span class="wg-per-node-title">Per-Node Selection</span>
-                            <div class="wg-bulk-actions">
-                                <button type="button" id="wgAllStandardBtn" class="modern-secondary-btn wg-bulk-btn">All Standard</button>
-                                <button type="button" id="wgAllAmneziaBtn" class="modern-secondary-btn wg-bulk-btn">All AmneziaWG</button>
-                            </div>
-                        </div>
-                        <div id="wgNodesList" class="wg-nodes-list"></div>
-                    </div>
-                </div>
-
                 <div class="settings-card" id="junkPacketSettingsCard">
                     <div class="settings-group-title">Junk Packet Settings</div>
 
@@ -431,6 +425,14 @@
                 </div>
             </div>
         </div>
+    </div>
+
+    <!-- Footer with GitHub Link -->
+    <div class="footer-container">
+        <a href="https://github.com/rezasalimi01/rz-clashgen" target="_blank" rel="noopener noreferrer" class="donation-btn">
+            <img class="donate-img" src="assets/github.svg" alt="GitHub" />
+            <span>GitHub</span>
+        </a>
     </div>
 
     <!-- Confirm Append or Replace Modal -->

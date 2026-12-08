@@ -2268,6 +2268,60 @@ label:has(.format-disabled) {
 }
 
 /* WireGuard Clash Output Mode & Per-Node Selector */
+.wg-mode-card {
+    margin-top: 1rem;
+}
+
+.wg-count-badge {
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--primary);
+    background: rgba(83, 234, 253, 0.12);
+    border: 1px solid rgba(83, 234, 253, 0.25);
+    padding: 0.12rem 0.5rem;
+    border-radius: 999px;
+    text-transform: none;
+    letter-spacing: normal;
+}
+
+.wg-segmented-control {
+    display: flex;
+    gap: 0.35rem;
+    padding: 0.28rem;
+    border-radius: var(--radius-md, 10px);
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--border);
+}
+
+[data-theme="light"] .wg-segmented-control {
+    background: rgba(0, 0, 0, 0.03);
+}
+
+.wg-seg-btn {
+    flex: 1;
+    padding: 0.5rem 0.65rem;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm, 8px);
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    text-align: center;
+}
+
+.wg-seg-btn:hover {
+    color: var(--text);
+}
+
+.wg-seg-btn.active {
+    background: rgba(83, 234, 253, 0.14);
+    border-color: var(--primary);
+    color: var(--primary);
+    box-shadow: 0 0 12px rgba(83, 234, 253, 0.12);
+}
+
 .wg-per-node-section {
     margin-top: 0.9rem;
     padding-top: 0.85rem;

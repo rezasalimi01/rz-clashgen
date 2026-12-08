@@ -9,50 +9,51 @@ const DEFAULT_I1 = '<b 0xc70000000108ce1bf31eec7d93360000449e227e4596ed7f75c4d35
 
 // IATA City Codes (e.g. PrivadoVPN servers: tia -> Albania, rix -> Latvia, fra -> Germany, etc.)
 const IATA_CITIES = {
-    'rix': { country: 'Latvia', code: 'LV', flag: '🇱🇻' },
-    'tia': { country: 'Albania', code: 'AL', flag: '🇦🇱' },
-    'ams': { country: 'Netherlands', code: 'NL', flag: '🇳🇱' },
-    'fra': { country: 'Germany', code: 'DE', flag: '🇩🇪' },
-    'ber': { country: 'Germany', code: 'DE', flag: '🇩🇪' },
-    'par': { country: 'France', code: 'FR', flag: '🇫🇷' },
-    'lon': { country: 'United Kingdom', code: 'GB', flag: '🇬🇧' },
-    'man': { country: 'United Kingdom', code: 'GB', flag: '🇬🇧' },
-    'zrh': { country: 'Switzerland', code: 'CH', flag: '🇨🇭' },
-    'gva': { country: 'Switzerland', code: 'CH', flag: '🇨🇭' },
-    'vie': { country: 'Austria', code: 'AT', flag: '🇦🇹' },
-    'bru': { country: 'Belgium', code: 'BE', flag: '🇧🇪' },
-    'mad': { country: 'Spain', code: 'ES', flag: '🇪🇸' },
-    'bcn': { country: 'Spain', code: 'ES', flag: '🇪🇸' },
-    'lis': { country: 'Portugal', code: 'PT', flag: '🇵🇹' },
-    'rom': { country: 'Italy', code: 'IT', flag: '🇮🇹' },
-    'mil': { country: 'Italy', code: 'IT', flag: '🇮🇹' },
-    'sto': { country: 'Sweden', code: 'SE', flag: '🇸🇪' },
-    'osl': { country: 'Norway', code: 'NO', flag: '🇳🇴' },
-    'cph': { country: 'Denmark', code: 'DK', flag: '🇩🇰' },
-    'hel': { country: 'Finland', code: 'FI', flag: '🇫🇮' },
-    'waw': { country: 'Poland', code: 'PL', flag: '🇵🇱' },
-    'prg': { country: 'Czechia', code: 'CZ', flag: '🇨🇿' },
-    'bud': { country: 'Hungary', code: 'HU', flag: '🇭🇺' },
-    'sof': { country: 'Bulgaria', code: 'BG', flag: '🇧🇬' },
-    'ath': { country: 'Greece', code: 'GR', flag: '🇬🇷' },
-    'ist': { country: 'Turkey', code: 'TR', flag: '🇹🇷' },
-    'nyc': { country: 'United States', code: 'US', flag: '🇺🇸' },
-    'lax': { country: 'United States', code: 'US', flag: '🇺🇸' },
-    'chi': { country: 'United States', code: 'US', flag: '🇺🇸' },
-    'mia': { country: 'United States', code: 'US', flag: '🇺🇸' },
-    'dal': { country: 'United States', code: 'US', flag: '🇺🇸' },
-    'sea': { country: 'United States', code: 'US', flag: '🇺🇸' },
-    'atl': { country: 'United States', code: 'US', flag: '🇺🇸' },
-    'was': { country: 'United States', code: 'US', flag: '🇺🇸' },
-    'yyz': { country: 'Canada', code: 'CA', flag: '🇨🇦' },
-    'yvr': { country: 'Canada', code: 'CA', flag: '🇨🇦' },
-    'syd': { country: 'Australia', code: 'AU', flag: '🇦🇺' },
-    'mel': { country: 'Australia', code: 'AU', flag: '🇦🇺' },
-    'tyo': { country: 'Japan', code: 'JP', flag: '🇯🇵' },
-    'sin': { country: 'Singapore', code: 'SG', flag: '🇸🇬' },
-    'hkg': { country: 'Hong Kong', code: 'HK', flag: '🇭🇰' },
-    'sel': { country: 'South Korea', code: 'KR', flag: '🇰🇷' },
-    'dxb': { country: 'United Arab Emirates', code: 'AE', flag: '🇦🇪' },
+    'rix': { country: 'Latvia', city: 'Riga', code: 'LV', flag: '🇱🇻' },
+    'tia': { country: 'Albania', city: 'Tirana', code: 'AL', flag: '🇦🇱' },
+    'ams': { country: 'Netherlands', city: 'Amsterdam', code: 'NL', flag: '🇳🇱' },
+    'fra': { country: 'Germany', city: 'Frankfurt', code: 'DE', flag: '🇩🇪' },
+    'ber': { country: 'Germany', city: 'Berlin', code: 'DE', flag: '🇩🇪' },
+    'par': { country: 'France', city: 'Paris', code: 'FR', flag: '🇫🇷' },
+    'lon': { country: 'United Kingdom', city: 'London', code: 'GB', flag: '🇬🇧' },
+    'man': { country: 'United Kingdom', city: 'Manchester', code: 'GB', flag: '🇬🇧' },
+    'zrh': { country: 'Switzerland', city: 'Zurich', code: 'CH', flag: '🇨🇭' },
+    'gva': { country: 'Switzerland', city: 'Geneva', code: 'CH', flag: '🇨🇭' },
+    'vie': { country: 'Austria', city: 'Vienna', code: 'AT', flag: '🇦🇹' },
+    'bru': { country: 'Belgium', city: 'Brussels', code: 'BE', flag: '🇧🇪' },
+    'mad': { country: 'Spain', city: 'Madrid', code: 'ES', flag: '🇪🇸' },
+    'bcn': { country: 'Spain', city: 'Barcelona', code: 'ES', flag: '🇪🇸' },
+    'lis': { country: 'Portugal', city: 'Lisbon', code: 'PT', flag: '🇵🇹' },
+    'rom': { country: 'Italy', city: 'Rome', code: 'IT', flag: '🇮🇹' },
+    'mil': { country: 'Italy', city: 'Milan', code: 'IT', flag: '🇮🇹' },
+    'sto': { country: 'Sweden', city: 'Stockholm', code: 'SE', flag: '🇸🇪' },
+    'osl': { country: 'Norway', city: 'Oslo', code: 'NO', flag: '🇳🇴' },
+    'cph': { country: 'Denmark', city: 'Copenhagen', code: 'DK', flag: '🇩🇰' },
+    'hel': { country: 'Finland', city: 'Helsinki', code: 'FI', flag: '🇫🇮' },
+    'waw': { country: 'Poland', city: 'Warsaw', code: 'PL', flag: '🇵🇱' },
+    'prg': { country: 'Czechia', city: 'Prague', code: 'CZ', flag: '🇨🇿' },
+    'bud': { country: 'Hungary', city: 'Budapest', code: 'HU', flag: '🇭🇺' },
+    'sof': { country: 'Bulgaria', city: 'Sofia', code: 'BG', flag: '🇧🇬' },
+    'ath': { country: 'Greece', city: 'Athens', code: 'GR', flag: '🇬🇷' },
+    'ist': { country: 'Turkey', city: 'Istanbul', code: 'TR', flag: '🇹🇷' },
+    'nyc': { country: 'United States', city: 'New York', code: 'US', flag: '🇺🇸' },
+    'lax': { country: 'United States', city: 'Los Angeles', code: 'US', flag: '🇺🇸' },
+    'chi': { country: 'United States', city: 'Chicago', code: 'US', flag: '🇺🇸' },
+    'mia': { country: 'United States', city: 'Miami', code: 'US', flag: '🇺🇸' },
+    'dal': { country: 'United States', city: 'Dallas', code: 'US', flag: '🇺🇸' },
+    'sea': { country: 'United States', city: 'Seattle', code: 'US', flag: '🇺🇸' },
+    'pdx': { country: 'United States', city: 'Portland', code: 'US', flag: '🇺🇸' },
+    'atl': { country: 'United States', city: 'Atlanta', code: 'US', flag: '🇺🇸' },
+    'was': { country: 'United States', city: 'Washington', code: 'US', flag: '🇺🇸' },
+    'yyz': { country: 'Canada', city: 'Toronto', code: 'CA', flag: '🇨🇦' },
+    'yvr': { country: 'Canada', city: 'Vancouver', code: 'CA', flag: '🇨🇦' },
+    'syd': { country: 'Australia', city: 'Sydney', code: 'AU', flag: '🇦🇺' },
+    'mel': { country: 'Australia', city: 'Melbourne', code: 'AU', flag: '🇦🇺' },
+    'tyo': { country: 'Japan', city: 'Tokyo', code: 'JP', flag: '🇯🇵' },
+    'sin': { country: 'Singapore', city: 'Singapore', code: 'SG', flag: '🇸🇬' },
+    'hkg': { country: 'Hong Kong', city: 'Hong Kong', code: 'HK', flag: '🇭🇰' },
+    'sel': { country: 'South Korea', city: 'Seoul', code: 'KR', flag: '🇰🇷' },
+    'dxb': { country: 'United Arab Emirates', city: 'Dubai', code: 'AE', flag: '🇦🇪' },
     'tlv': { country: 'Israel', code: 'IL', flag: '🇮🇱' },
     'jnb': { country: 'South Africa', code: 'ZA', flag: '🇿🇦' },
     'sao': { country: 'Brazil', code: 'BR', flag: '🇧🇷' },
@@ -329,38 +330,33 @@ if (typeof document !== 'undefined') {
             });
         });
 
-        // WireGuard Clash Output Mode Radio Buttons
-        document.querySelectorAll('input[name="wgClashMode"]').forEach(radio => {
-            radio.addEventListener('change', () => {
-                const useAmnezia = getById('wgModeAmnezia')?.checked ?? false;
-                const raw = (getById('confInput')?.value || '').trim();
-                const wgNodes = getDetectedWireGuardNodes(raw);
-                wgNodes.forEach((p, idx) => {
-                    wgNodeAmneziaMap[getWgNodeKey(p, idx)] = useAmnezia;
-                });
-                syncDpiVisibilityWithInput();
+        // WireGuard Clash Output Mode Segmented Buttons
+        document.querySelectorAll('.wg-seg-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const mode = btn.getAttribute('data-mode') || 'standard';
+                setWgClashMode(mode, true);
             });
         });
 
         const wgAllStdBtn = getById('wgAllStandardBtn');
         if (wgAllStdBtn) {
             wgAllStdBtn.addEventListener('click', () => {
-                const stdRadio = getById('wgModeStandard');
-                if (stdRadio) stdRadio.checked = true;
                 const wgNodes = getDetectedWireGuardNodes((getById('confInput')?.value || '').trim());
                 wgNodes.forEach((p, idx) => { wgNodeAmneziaMap[getWgNodeKey(p, idx)] = false; });
+                wgClashGlobalMode = 'custom';
                 syncDpiVisibilityWithInput();
+                if (getById('confInput')?.value.trim()) convert();
             });
         }
 
         const wgAllAwgBtn = getById('wgAllAmneziaBtn');
         if (wgAllAwgBtn) {
             wgAllAwgBtn.addEventListener('click', () => {
-                const awgRadio = getById('wgModeAmnezia');
-                if (awgRadio) awgRadio.checked = true;
                 const wgNodes = getDetectedWireGuardNodes((getById('confInput')?.value || '').trim());
                 wgNodes.forEach((p, idx) => { wgNodeAmneziaMap[getWgNodeKey(p, idx)] = true; });
+                wgClashGlobalMode = 'custom';
                 syncDpiVisibilityWithInput();
+                if (getById('confInput')?.value.trim()) convert();
             });
         }
 
@@ -728,7 +724,23 @@ function setDpiAccordionOpen(isOpen) {
     header.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
 }
 
+let wgClashGlobalMode = 'standard'; // 'standard' | 'amnezia' | 'custom'
 let wgNodeAmneziaMap = {};
+
+function setWgClashMode(mode, shouldReconvert = false) {
+    wgClashGlobalMode = (mode === 'amnezia' || mode === 'custom') ? mode : 'standard';
+    if (wgClashGlobalMode === 'standard' || wgClashGlobalMode === 'amnezia') {
+        const val = wgClashGlobalMode === 'amnezia';
+        const wgNodes = getDetectedWireGuardNodes((getById('confInput')?.value || '').trim());
+        wgNodes.forEach((p, idx) => {
+            wgNodeAmneziaMap[getWgNodeKey(p, idx)] = val;
+        });
+    }
+    syncDpiVisibilityWithInput();
+    if (shouldReconvert && getById('confInput')?.value.trim()) {
+        convert();
+    }
+}
 
 function getWgNodeKey(p, idx) {
     return `${idx}|${p.server || ''}|${p.port || ''}|${p.publicKey || ''}`;
@@ -794,6 +806,9 @@ function renderWgNodesList(wgNodes) {
         btn.addEventListener('click', () => {
             wgNodeAmneziaMap[key] = !Boolean(wgNodeAmneziaMap[key]);
             syncDpiVisibilityWithInput();
+            if (getById('confInput')?.value.trim()) {
+                convert();
+            }
         });
 
         row.appendChild(info);
@@ -832,15 +847,21 @@ function syncDpiVisibilityWithInput() {
     }
 
     const isClash = getById('clash')?.checked ?? true;
-    const globalAmneziaChecked = getById('wgModeAmnezia')?.checked ?? false;
+    if (wgClashGlobalMode === 'custom' && wgNodes.length < 2) {
+        wgClashGlobalMode = 'standard';
+    }
 
     const nextMap = {};
     wgNodes.forEach((p, idx) => {
         const key = getWgNodeKey(p, idx);
-        if (Object.prototype.hasOwnProperty.call(wgNodeAmneziaMap, key)) {
+        if (wgClashGlobalMode === 'standard') {
+            nextMap[key] = false;
+        } else if (wgClashGlobalMode === 'amnezia') {
+            nextMap[key] = true;
+        } else if (Object.prototype.hasOwnProperty.call(wgNodeAmneziaMap, key)) {
             nextMap[key] = wgNodeAmneziaMap[key];
         } else {
-            nextMap[key] = hasNativeAmneziaKeys(p) ? true : globalAmneziaChecked;
+            nextMap[key] = hasNativeAmneziaKeys(p);
         }
     });
     wgNodeAmneziaMap = nextMap;
@@ -850,15 +871,46 @@ function syncDpiVisibilityWithInput() {
         wgClashModeCard.classList.toggle('hidden', !(isClash && hasWireGuard));
     }
 
+    const wgCountBadge = getById('wgCountBadge');
+    if (wgCountBadge) {
+        wgCountBadge.textContent = hasWireGuard ? `${wgNodes.length} WG node${wgNodes.length > 1 ? 's' : ''}` : '';
+    }
+
+    const customBtn = getById('wgModeCustomBtn');
+    if (customBtn) {
+        customBtn.classList.toggle('hidden', wgNodes.length < 2);
+    }
+
+    ['wgModeStandardBtn', 'wgModeAmneziaBtn', 'wgModeCustomBtn'].forEach(btnId => {
+        const b = getById(btnId);
+        if (!b) return;
+        const m = b.getAttribute('data-mode');
+        b.classList.toggle('active', m === wgClashGlobalMode);
+    });
+
+    const wgModeHint = getById('wgModeHint');
+    if (wgModeHint) {
+        if (wgClashGlobalMode === 'standard') {
+            wgModeHint.textContent = 'Clean standard WireGuard output (no amnezia-wg-option).';
+        } else if (wgClashGlobalMode === 'amnezia') {
+            wgModeHint.textContent = 'Applies AmneziaWG anti-DPI obfuscation to all WireGuard nodes.';
+        } else {
+            wgModeHint.textContent = 'Choose Standard or AmneziaWG individually for each WireGuard node.';
+        }
+    }
+
     const wgPerNodeSection = getById('wgPerNodeSection');
     if (wgPerNodeSection) {
-        wgPerNodeSection.classList.toggle('hidden', !(isClash && wgNodes.length >= 2));
-        if (isClash && wgNodes.length >= 2) {
+        const showPerNode = isClash && wgNodes.length >= 2 && wgClashGlobalMode === 'custom';
+        wgPerNodeSection.classList.toggle('hidden', !showPerNode);
+        if (showPerNode) {
             renderWgNodesList(wgNodes);
         }
     }
 
-    const anyAmneziaActive = !isClash || wgNodes.some((p, idx) => Boolean(wgNodeAmneziaMap[getWgNodeKey(p, idx)]));
+    const anyAmneziaActive = !isClash
+        || (wgClashGlobalMode === 'amnezia' && hasWireGuard)
+        || (wgClashGlobalMode === 'custom' && wgNodes.some((p, idx) => Boolean(wgNodeAmneziaMap[getWgNodeKey(p, idx)])));
     const junkCard = getById('junkPacketSettingsCard');
     if (junkCard) {
         junkCard.classList.toggle('hidden', isClash && !anyAmneziaActive);
@@ -870,7 +922,7 @@ function syncDpiVisibilityWithInput() {
     }
 
     updateDpiSummaryBadge(anyAmneziaActive);
-    setDpiAccordionOpen(!isClash || hasWireGuard);
+    setDpiAccordionOpen(!isClash || (hasWireGuard && anyAmneziaActive));
     syncSublinkVisibility(raw);
 }
 
@@ -1197,7 +1249,7 @@ async function handleFiles(files) {
     let combined = '';
     configsFound.forEach(item => {
         const trimmed = item.content.trim();
-        const isJsonPayload = trimmed.startsWith('{') || trimmed.startsWith('[');
+        const isJsonPayload = (trimmed.startsWith('{') || (trimmed.startsWith('[') && !/^\[interface\]/i.test(trimmed)));
         if (!trimmed.startsWith('#') && !isJsonPayload) {
             combined += `# ${item.name}\n`;
         }
@@ -2412,11 +2464,13 @@ function parseUniversalConfigs(rawText) {
             const peer = cfg.peers[0] || {};
             const endpoint = peer.endpoint || '127.0.0.1:51820';
             const [server, port] = endpoint.split(':');
-            let clientIp = cfg.interface.address || '10.0.0.2';
-            if (clientIp.includes('/')) clientIp = clientIp.split('/')[0].trim();
+            let clientIp = (cfg.interface.address || '10.0.0.2/32').split(',').map(s => s.trim()).find(s => !s.includes(':')) || '10.0.0.2/32';
+            const dnsList = cfg.interface.dns
+                ? cfg.interface.dns.split(',').map(d => d.trim()).filter(Boolean)
+                : ['1.1.1.1', '1.0.0.1'];
             let allowedIps = ['0.0.0.0/0'];
             if (peer.allowedips) {
-                allowedIps = peer.allowedips.split(',').map(ip => ip.trim());
+                allowedIps = peer.allowedips.split(',').map(ip => ip.trim()).filter(Boolean);
             }
 
             results.push({
@@ -2430,6 +2484,7 @@ function parseUniversalConfigs(rawText) {
                 publicKey: peer.publickey,
                 presharedKey: peer.presharedkey || null,
                 allowedIps,
+                dns: dnsList,
                 mtu: cfg.interface.mtu ? parseInt(cfg.interface.mtu) : 1420,
                 amneziaOptions: cfg.interface.amneziaOptions || {},
                 originalCfg: cfg
@@ -2479,6 +2534,11 @@ function serializeProxyToClash(p) {
         const amnezia = p.amneziaOptions || {};
         const isAwg = amnezia.jc !== undefined || amnezia.jmin !== undefined || amnezia.jmax !== undefined || amnezia.s1 !== undefined || amnezia.h1 !== undefined || amnezia.i1 !== undefined;
 
+        const allowedList = (Array.isArray(p.allowedIps) && p.allowedIps.length ? p.allowedIps : ['0.0.0.0/0'])
+            .map(ip => `'${String(ip).replace(/'/g, '')}'`)
+            .join(', ');
+        const dnsList = Array.isArray(p.dns) && p.dns.length ? p.dns : ['1.1.1.1', '1.0.0.1'];
+
         let res = `  - name: "${p.name}"
     type: wireguard
     server: ${p.server}
@@ -2486,12 +2546,13 @@ function serializeProxyToClash(p) {
     ip: ${p.ip}
     private-key: "${p.privateKey}"
     public-key: "${p.publicKey}"
-    allowed-ips: [0.0.0.0/0]
+    allowed-ips: [${allowedList}]
     udp: true
-    remote-dns-resolve: true`;
+    remote-dns-resolve: true
+    dns: [${dnsList.join(', ')}]`;
 
         if (p.presharedKey) {
-            res += `\n    preshared-key: "${p.presharedKey}"`;
+            res += `\n    pre-shared-key: "${p.presharedKey}"`;
         }
 
         if (p.reserved) {
@@ -2514,7 +2575,7 @@ function serializeProxyToClash(p) {
             if (amnezia.h2 !== undefined) res += `\n      h2: ${amnezia.h2}`;
             if (amnezia.h3 !== undefined) res += `\n      h3: ${amnezia.h3}`;
             if (amnezia.h4 !== undefined) res += `\n      h4: ${amnezia.h4}`;
-            if (amnezia.i1) res += `\n      i1: '${amnezia.i1}'`;
+            if (amnezia.i1) res += `\n      i1: ${amnezia.i1}`;
         }
         return res;
     }
@@ -2804,6 +2865,7 @@ function detectCountryAndName(rawName, endpoint) {
     }
 
     let detectedCountry = null;
+    let detectedCity = null;
     let detectedFlag = null;
 
     const lowerName = clean.toLowerCase();
@@ -2812,6 +2874,7 @@ function detectCountryAndName(rawName, endpoint) {
     for (const token of tokens) {
         if (IATA_CITIES[token]) {
             detectedCountry = IATA_CITIES[token].country;
+            detectedCity = IATA_CITIES[token].city || null;
             detectedFlag = IATA_CITIES[token].flag;
             break;
         }
@@ -2835,6 +2898,7 @@ function detectCountryAndName(rawName, endpoint) {
         for (const token of hostTokens) {
             if (IATA_CITIES[token]) {
                 detectedCountry = IATA_CITIES[token].country;
+                detectedCity = IATA_CITIES[token].city || null;
                 detectedFlag = IATA_CITIES[token].flag;
                 break;
             }
@@ -2850,7 +2914,10 @@ function detectCountryAndName(rawName, endpoint) {
     if (detectedFlag && detectedCountry) {
         const brandMatch = clean.match(/privado/i);
         const brand = brandMatch ? 'Privado ' : '';
-        return `${detectedFlag} ${brand}${detectedCountry}`;
+        const cityPart = detectedCity && detectedCity.toLowerCase() !== detectedCountry.toLowerCase()
+            ? ` - ${detectedCity}`
+            : '';
+        return `${detectedFlag} ${brand}${detectedCountry}${cityPart}`;
     }
 
     return clean || '🌐 Proxy Node';
@@ -2945,7 +3012,9 @@ function convert() {
         if (p.type === 'wireguard') {
             const key = getWgNodeKey(p, wgIndex);
             const useAmnezia = selectedFormat === 'clash'
-                ? Boolean(wgNodeAmneziaMap[key])
+                ? (wgClashGlobalMode === 'amnezia'
+                    ? true
+                    : (wgClashGlobalMode === 'custom' ? Boolean(wgNodeAmneziaMap[key]) : false))
                 : true;
             if (useAmnezia) {
                 p.amneziaOptions = getAmneziaOptions(p.originalCfg || { interface: { amneziaOptions: {} }, peers: [{}] });

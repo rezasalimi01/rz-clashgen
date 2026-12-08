@@ -47,8 +47,14 @@ IATA_CITIES = {
     'ist': ('Turkey', '🇹🇷'),
     'nyc': ('United States', '🇺🇸'),
     'lax': ('United States', '🇺🇸'),
+    'pdx': ('United States', '🇺🇸'),
+    'atl': ('United States', '🇺🇸'),
     'ord': ('United States', '🇺🇸'),
     'chicago': ('United States', '🇺🇸'),
+    'hel': ('Finland', '🇫🇮'),
+    'man': ('United Kingdom', '🇬🇧'),
+    'prg': ('Czechia', '🇨🇿'),
+    'osl': ('Norway', '🇳🇴'),
     'sin': ('Singapore', '🇸🇬'),
     'tyo': ('Japan', '🇯🇵'),
     'tokyo': ('Japan', '🇯🇵'),
@@ -191,7 +197,12 @@ def parse_wireguard(content: str) -> List[Dict[str, Any]]:
         peer = cfg['peers'][0] if cfg['peers'] else {}
         endpoint = peer.get('endpoint', '127.0.0.1:51820')
         server, port = endpoint.split(':') if ':' in endpoint else (endpoint, '51820')
-        client_ip = cfg['interface'].get('address', '10.0.0.2').split('/')[0].strip()
+        raw_addr = settings.get('address') or cfg['interface'].get('address', '10.0.0.2/32') if 'settings' in locals() else cfg['interface'].get('address', '10.0.0.2/32')
+        client_ip = next((a.strip() for a in str(raw_addr).split(',') if a.strip() and ':' not in a), '10.0.0.2/32')
+        raw_dns = cfg['interface'].get('dns', '')
+        dns_list = [d.strip() for d in raw_dns.split(',') if d.strip()] if raw_dns else ['1.1.1.1', '1.0.0.1']
+        raw_allowed = peer.get('allowedips', '0.0.0.0/0')
+        allowed_ips = [a.strip() for a in raw_allowed.split(',') if a.strip()] or ['0.0.0.0/0']
 
         proxies.append({
             'type': 'wireguard',
@@ -202,6 +213,8 @@ def parse_wireguard(content: str) -> List[Dict[str, Any]]:
             'private_key': cfg['interface'].get('privatekey', ''),
             'public_key': peer.get('publickey', ''),
             'preshared_key': peer.get('presharedkey', None),
+            'allowed_ips': allowed_ips,
+            'dns': dns_list,
             'mtu': int(cfg['interface'].get('mtu', 1420)),
             'amnezia_options': cfg['interface'].get('amneziaOptions', {})
         })
@@ -1253,18 +1266,23 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
 
     if ptype == 'wireguard':
         awg = p.get('amnezia_options', {})
+        allowed_ips = p.get('allowed_ips') or ['0.0.0.0/0']
+        allowed_str = ', '.join([f"'{ip.strip(chr(39))}'" for ip in allowed_ips])
+        dns_list = p.get('dns') or ['1.1.1.1', '1.0.0.1']
+        dns_str = ', '.join(dns_list)
         res = f"""  - name: "{name}"
     type: wireguard
     server: {server}
     port: {port}
-    ip: {p.get('ip', '10.0.0.2')}
+    ip: {p.get('ip', '10.0.0.2/32')}
     private-key: "{p.get('private_key', '')}"
     public-key: "{p.get('public_key', '')}"
-    allowed-ips: [0.0.0.0/0]
+    allowed-ips: [{allowed_str}]
     udp: true
-    remote-dns-resolve: true"""
+    remote-dns-resolve: true
+    dns: [{dns_str}]"""
         if p.get('preshared_key'):
-            res += f"""\n    preshared-key: "{p['preshared_key']}\""""
+            res += f"""\n    pre-shared-key: "{p['preshared_key']}\""""
         if p.get('mtu'):
             res += f"""\n    mtu: {p['mtu']}"""
 
@@ -1275,7 +1293,7 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
                 if k in awg:
                     res += f"""\n      {k}: {awg[k]}"""
             if 'i1' in awg:
-                res += f"""\n      i1: '{awg['i1']}'"""
+                res += f"""\n      i1: {awg['i1']}"""
         return res
 
     elif ptype == 'openvpn':

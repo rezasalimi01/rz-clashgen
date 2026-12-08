@@ -1236,6 +1236,10 @@ function serializeProxyToClash(p) {
   }
 
   if (p.type === 'wireguard') {
+    const allowedList = (Array.isArray(p.allowedIps) && p.allowedIps.length ? p.allowedIps : ['0.0.0.0/0'])
+      .map(ip => `'${String(ip).replace(/'/g, '')}'`)
+      .join(', ');
+    const dnsList = Array.isArray(p.dns) && p.dns.length ? p.dns : ['1.1.1.1', '1.0.0.1'];
     let res = `  - name: "${safeName}"
     type: wireguard
     server: ${p.server}
@@ -1243,9 +1247,11 @@ function serializeProxyToClash(p) {
     ip: ${p.ip}
     private-key: "${p.privateKey}"
     public-key: "${p.publicKey}"
+    allowed-ips: [${allowedList}]
     udp: true
-    remote-dns-resolve: true`;
-    if (p.presharedKey) res += `\n    preshared-key: "${p.presharedKey}"`;
+    remote-dns-resolve: true
+    dns: [${dnsList.join(', ')}]`;
+    if (p.presharedKey) res += `\n    pre-shared-key: "${p.presharedKey}"`;
     if (p.reserved) {
       const r = Array.isArray(p.reserved) ? p.reserved.join(', ') : p.reserved;
       res += `\n    reserved: [${r}]`;
