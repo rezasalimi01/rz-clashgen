@@ -1274,8 +1274,6 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
         awg = p.get('amnezia_options', {})
         allowed_ips = p.get('allowed_ips') or ['0.0.0.0/0']
         allowed_str = ', '.join([f"'{ip.strip(chr(39))}'" for ip in allowed_ips])
-        dns_list = p.get('dns') or ['1.1.1.1', '1.0.0.1']
-        dns_str = ', '.join(dns_list)
         res = f"""  - name: "{name}"
     type: wireguard
     server: {server}
@@ -1284,9 +1282,7 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
     private-key: "{p.get('private_key', '')}"
     public-key: "{p.get('public_key', '')}"
     allowed-ips: [{allowed_str}]
-    udp: true
-    remote-dns-resolve: true
-    dns: [{dns_str}]"""
+    udp: true"""
         if p.get('preshared_key'):
             res += f"""\n    pre-shared-key: "{p['preshared_key']}\""""
         if p.get('mtu'):
