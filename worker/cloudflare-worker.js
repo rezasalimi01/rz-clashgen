@@ -29,8 +29,8 @@ const DNS_PRESETS = {
   },
   controld: {
     main: 'https://freedns.controld.com/x-hagezi-ultimate',
-    proxyServer: '76.76.2.2, 76.76.10.2',
-    bootstrap: '76.76.2.2, 76.76.10.2'
+    proxyServer: 'system',
+    bootstrap: 'https://1.1.1.1/dns-query, https://8.8.8.8/dns-query'
   },
   cloudflare: {
     main: 'https://1.1.1.1/dns-query',
@@ -1243,7 +1243,7 @@ function serializeProxyToClash(p) {
     type: wireguard
     server: ${p.server}
     port: ${p.port}
-    ip: ${p.ip}
+    ip: ${String(p.ip || '10.0.0.2').split('/')[0].trim()}
     private-key: "${p.privateKey}"
     public-key: "${p.publicKey}"
     allowed-ips: [${allowedList}]
@@ -1254,6 +1254,7 @@ function serializeProxyToClash(p) {
       res += `\n    reserved: [${r}]`;
     }
     if (p.mtu) res += `\n    mtu: ${p.mtu}`;
+    res += `\n    remote-dns-resolve: true\n    dns: [1.1.1.1, 8.8.8.8]`;
     return res;
   }
 
@@ -1270,6 +1271,68 @@ function serializeProxyToClash(p) {
   }
 
   return '';
+}
+
+function sanitizeDnsParam(rawValue, fieldType, fallback, dnsMode = 'redir-host-proxy') {
+  const entries = String(rawValue || '').split(/[,\n]+/).map(s => s.trim()).filter(Boolean);
+  if (!entries.length) return fallback;
+
+  const isValidIpv4 = (str) => {
+    const parts = str.split('.');
+    return parts.length === 4 && parts.every(p => /^\d+$/.test(p) && Number(p) >= 0 && Number(p) <= 255);
+  };
+  const isFakeIp = (ip) => {
+    if (!isValidIpv4(ip)) return false;
+    const [a, b] = ip.split('.').map(Number);
+    return a === 198 && (b === 18 || b === 19);
+  };
+  const isValidIpOrPort = (str) => {
+    if (isValidIpv4(str)) return !isFakeIp(str);
+    const v4p = str.match(/^(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})$/);
+    if (v4p && isValidIpv4(v4p[1]) && Number(v4p[2]) >= 1 && Number(v4p[2]) <= 65535) return !isFakeIp(v4p[1]);
+    return /^\[[0-9a-fA-F:]+\](?::\d{1,5})?$/.test(str) || (/^[0-9a-fA-F:]+$/.test(str) && str.includes(':'));
+  };
+  const parseUrl = (entry) => {
+    const core = entry.split('#')[0].trim();
+    const m = core.match(/^(https?|tls|quic|udp|tcp|dhcp|rcode):\/\/(.+)$/i);
+    if (!m) return null;
+    const proto = m[1].toLowerCase();
+    if (proto === 'dhcp' || proto === 'rcode') return { proto, host: m[2], isIp: false };
+    try {
+      const u = new URL(core);
+      const host = u.hostname.replace(/^\[|\]$/g, '');
+      const isIp = isValidIpv4(host) || (host.includes(':') && /^[0-9a-fA-F:]+$/.test(host));
+      return { proto, host, isIp };
+    } catch (e) {
+      return null;
+    }
+  };
+
+  const valid = entries.filter(entry => {
+    if (fieldType === 'bootstrap') {
+      if (entry.includes('#') || /^(system|dhcp:\/\/system)$/i.test(entry)) return false;
+      const u = parseUrl(entry);
+      if (u) return u.isIp && !isFakeIp(u.host);
+      return isValidIpOrPort(entry);
+    }
+    if (fieldType === 'proxyServer' || fieldType === 'direct') {
+      if (/#proxy\b/i.test(entry)) return false;
+      if (/^system$/i.test(entry)) return true;
+      const u = parseUrl(entry);
+      if (u) return !(u.isIp && isFakeIp(u.host));
+      return isValidIpOrPort(entry);
+    }
+    if (fieldType === 'main') {
+      if (/^wg$/i.test(entry)) return true;
+      if (/^system$/i.test(entry)) return dnsMode !== 'redir-host-proxy';
+      const u = parseUrl(entry);
+      if (u) return !(u.isIp && isFakeIp(u.host));
+      return isValidIpOrPort(entry);
+    }
+    return true;
+  });
+
+  return valid.length ? valid.join(', ') : fallback;
 }
 
 function buildClashYaml({ proxies, enableIran, enableAuto, dnsMode, mainDns, proxyServerDns, bootstrapDns, directDns, customBypass }) {
@@ -2185,15 +2248,16 @@ export default {
       return { ...p, name: baseName };
     });
 
-    const dnsParam = (params.get('dns') || 'nextdns').trim();
-    const preset = DNS_PRESETS[dnsParam.toLowerCase()];
-    const mainDns = preset ? preset.main : dnsParam;
-    const proxyServerDns = params.get('proxyDns') || (preset ? preset.proxyServer : '1.1.1.1, 8.8.8.8');
-    const bootstrapDns = params.get('bootstrap') || (preset ? preset.bootstrap : '1.1.1.1, 1.0.0.1');
-    const directDns = params.get('directDns') || 'system';
     const dnsMode = ['fake-ip', 'redir-host-proxy', 'redir-host-direct'].includes(params.get('dnsMode'))
       ? params.get('dnsMode')
       : 'redir-host-proxy';
+
+    const dnsParam = (params.get('dns') || 'nextdns').trim();
+    const preset = DNS_PRESETS[dnsParam.toLowerCase()];
+    const mainDns = sanitizeDnsParam(preset ? preset.main : dnsParam, 'main', 'https://my.ublockdns.com/b6xylfcw', dnsMode);
+    const proxyServerDns = sanitizeDnsParam(params.get('proxyDns') || (preset ? preset.proxyServer : 'system'), 'proxyServer', 'system', dnsMode);
+    const bootstrapDns = sanitizeDnsParam(params.get('bootstrap') || (preset ? preset.bootstrap : 'https://1.1.1.1/dns-query, https://8.8.8.8/dns-query'), 'bootstrap', 'https://1.1.1.1/dns-query, https://8.8.8.8/dns-query', dnsMode);
+    const directDns = sanitizeDnsParam(params.get('directDns') || 'system', 'direct', 'system', dnsMode);
 
     const enableIran = params.get('iran') !== '0';
     const enableAuto = params.get('auto') !== '0';

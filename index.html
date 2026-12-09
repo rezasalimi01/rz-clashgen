@@ -249,22 +249,33 @@
                         <div id="custom-dns-panel" class="form-group">
                             <label class="form-label" for="mainDnsInput">DNS Server URL / IP:</label>
                             <input type="text" id="mainDnsInput" class="modern-input full-width" value="https://my.ublockdns.com/b6xylfcw" placeholder="https://... or tls://... or quic://..." autocomplete="off" spellcheck="false" />
+                            <div id="mainDnsFeedback" class="dns-feedback hidden"></div>
                         </div>
 
                         <div class="form-group">
                             <label class="form-label" for="proxyServerDnsInput">Proxy Server DNS (Bootstrap):</label>
-                            <input type="text" id="proxyServerDnsInput" class="modern-input full-width" value="1.1.1.1, 8.8.8.8" placeholder="1.1.1.1, 8.8.8.8" autocomplete="off" spellcheck="false" />
+                            <input type="text" id="proxyServerDnsInput" class="modern-input full-width" value="system" placeholder="system or 1.1.1.1, 8.8.8.8" autocomplete="off" spellcheck="false" />
                             <small class="setting-hint">Resolves proxy server domain names without chicken-and-egg lockups</small>
+                            <div id="proxyServerDnsFeedback" class="dns-feedback hidden"></div>
                         </div>
 
                         <div class="form-group">
-                            <label class="form-label" for="bootstrapDnsInput">Bootstrap Nameserver:</label>
-                            <input type="text" id="bootstrapDnsInput" class="modern-input full-width" value="1.1.1.1, 1.0.0.1" placeholder="1.1.1.1, 1.0.0.1" autocomplete="off" spellcheck="false" />
+                            <label class="form-label" for="bootstrapPresetSelect">Bootstrap Nameserver:</label>
+                            <select id="bootstrapPresetSelect" class="modern-select full-width" style="margin-bottom: 0.45rem;">
+                                <option value="doh-ip" selected>Encrypted DoH IP (Recommended for Iran)</option>
+                                <option value="dot-ip">Encrypted DoT IP (tls://1.1.1.1, tls://8.8.8.8)</option>
+                                <option value="iran-ip">Iranian Direct IP (Shecan / 403)</option>
+                                <option value="plain-ip">Cloudflare Plain IP (1.1.1.1, 1.0.0.1)</option>
+                                <option value="custom">Custom (IP / DoH-IP / DoT-IP)</option>
+                            </select>
+                            <input type="text" id="bootstrapDnsInput" class="modern-input full-width" value="https://1.1.1.1/dns-query, https://8.8.8.8/dns-query" placeholder="https://1.1.1.1/dns-query, https://8.8.8.8/dns-query" autocomplete="off" spellcheck="false" />
+                            <div id="bootstrapDnsFeedback" class="dns-feedback hidden"></div>
                         </div>
 
                         <div class="form-group">
                             <label class="form-label" for="directDnsInput">Direct DNS (Iran / LAN):</label>
                             <input type="text" id="directDnsInput" class="modern-input full-width" value="system" placeholder="system" autocomplete="off" spellcheck="false" />
+                            <div id="directDnsFeedback" class="dns-feedback hidden"></div>
                         </div>
                     </div>
                 </div>

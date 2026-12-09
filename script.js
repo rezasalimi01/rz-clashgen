@@ -443,6 +443,13 @@ if (typeof document !== 'undefined') {
 
         // DNS Mode & Provider Persistence Helper
         const DNS_STORAGE_KEY = 'clashGenDnsSettings';
+        const BOOTSTRAP_PRESETS = {
+            'doh-ip': 'https://1.1.1.1/dns-query, https://8.8.8.8/dns-query',
+            'dot-ip': 'tls://1.1.1.1, tls://8.8.8.8',
+            'iran-ip': '178.22.122.100, 185.51.200.2',
+            'plain-ip': '1.1.1.1, 1.0.0.1'
+        };
+
         function saveDnsSettings() {
             try {
                 const payload = {
@@ -450,11 +457,79 @@ if (typeof document !== 'undefined') {
                     dnsProvider: getById('dnsProvider')?.value || 'nextdns',
                     mainDns: getById('mainDnsInput')?.value || '',
                     proxyServerDns: getById('proxyServerDnsInput')?.value || '',
+                    bootstrapPreset: getById('bootstrapPresetSelect')?.value || 'doh-ip',
                     bootstrapDns: getById('bootstrapDnsInput')?.value || '',
                     directDns: getById('directDnsInput')?.value || ''
                 };
                 localStorage.setItem(DNS_STORAGE_KEY, JSON.stringify(payload));
             } catch (e) {}
+        }
+
+        function syncBootstrapPresetFromInput() {
+            const sel = getById('bootstrapPresetSelect');
+            const inp = getById('bootstrapDnsInput');
+            if (!sel || !inp) return;
+            const norm = inp.value.split(/[,\n]+/).map(s => s.trim()).filter(Boolean).join(', ');
+            const matched = Object.entries(BOOTSTRAP_PRESETS).find(([, val]) => val === norm);
+            sel.value = matched ? matched[0] : 'custom';
+        }
+
+        function renderDnsFeedback(inputEl, feedbackEl, res) {
+            if (!inputEl || !feedbackEl) return;
+            inputEl.classList.remove('is-valid', 'is-warning', 'is-invalid');
+            feedbackEl.classList.remove('error', 'warning');
+            feedbackEl.innerHTML = '';
+
+            if (res.status === 'valid') {
+                if (inputEl.value.trim()) inputEl.classList.add('is-valid');
+                feedbackEl.classList.add('hidden');
+                return;
+            }
+
+            inputEl.classList.add(res.status === 'error' ? 'is-invalid' : 'is-warning');
+            feedbackEl.classList.add(res.status === 'error' ? 'error' : 'warning');
+            feedbackEl.classList.remove('hidden');
+
+            const textSpan = document.createElement('span');
+            textSpan.textContent = res.message;
+            feedbackEl.appendChild(textSpan);
+
+            if (res.quickFix) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'dns-quick-fix';
+                btn.textContent = 'Fix';
+                btn.addEventListener('click', () => {
+                    inputEl.value = res.quickFix;
+                    if (inputEl.id === 'bootstrapDnsInput') syncBootstrapPresetFromInput();
+                    saveDnsSettings();
+                    validateAllDnsInputsUI();
+                    if (confInput && confInput.value.trim()) convert();
+                });
+                feedbackEl.appendChild(btn);
+            }
+        }
+
+        function validateAllDnsInputsUI() {
+            const dnsMode = getById('dnsMode')?.value || 'redir-host-proxy';
+            const fields = [
+                { id: 'mainDnsInput', fbId: 'mainDnsFeedback', type: 'main' },
+                { id: 'proxyServerDnsInput', fbId: 'proxyServerDnsFeedback', type: 'proxyServer' },
+                { id: 'bootstrapDnsInput', fbId: 'bootstrapDnsFeedback', type: 'bootstrap' },
+                { id: 'directDnsInput', fbId: 'directDnsFeedback', type: 'direct' }
+            ];
+            let firstError = null;
+            for (const f of fields) {
+                const inp = getById(f.id);
+                const fb = getById(f.fbId);
+                if (!inp) continue;
+                const res = validateDnsField(f.type, inp.value, { dnsMode });
+                renderDnsFeedback(inp, fb, res);
+                if (res.status === 'error' && !firstError) {
+                    firstError = { input: inp, message: res.message };
+                }
+            }
+            return firstError;
         }
 
         function updateDnsModeHint(val) {
@@ -484,6 +559,11 @@ if (typeof document !== 'undefined') {
                 if (savedDns.mainDns && getById('mainDnsInput')) getById('mainDnsInput').value = savedDns.mainDns;
                 if (savedDns.proxyServerDns && getById('proxyServerDnsInput')) getById('proxyServerDnsInput').value = savedDns.proxyServerDns;
                 if (savedDns.bootstrapDns && getById('bootstrapDnsInput')) getById('bootstrapDnsInput').value = savedDns.bootstrapDns;
+                if (savedDns.bootstrapPreset && getById('bootstrapPresetSelect')) {
+                    getById('bootstrapPresetSelect').value = savedDns.bootstrapPreset;
+                } else {
+                    syncBootstrapPresetFromInput();
+                }
                 if (savedDns.directDns && getById('directDnsInput')) getById('directDnsInput').value = savedDns.directDns;
             }
         } catch (e) {}
@@ -494,15 +574,32 @@ if (typeof document !== 'undefined') {
             dnsModeSelect.addEventListener('change', () => {
                 updateDnsModeHint(dnsModeSelect.value);
                 saveDnsSettings();
+                validateAllDnsInputsUI();
                 if (confInput && confInput.value.trim()) convert();
+            });
+        }
+
+        // Bootstrap Nameserver Preset Selector
+        const bootstrapPresetSelect = getById('bootstrapPresetSelect');
+        const bootstrapDnsInput = getById('bootstrapDnsInput');
+        if (bootstrapPresetSelect && bootstrapDnsInput) {
+            bootstrapPresetSelect.addEventListener('change', () => {
+                const val = bootstrapPresetSelect.value;
+                if (BOOTSTRAP_PRESETS[val]) {
+                    bootstrapDnsInput.value = BOOTSTRAP_PRESETS[val];
+                }
+                saveDnsSettings();
+                validateAllDnsInputsUI();
+                if (confInput && confInput.value.trim()) convert();
+            });
+            bootstrapDnsInput.addEventListener('input', () => {
+                syncBootstrapPresetFromInput();
             });
         }
 
         // DNS Provider Preset Selector
         const dnsProviderSelect = getById('dnsProvider');
         const mainDnsInput = getById('mainDnsInput');
-        const proxyServerDnsInput = getById('proxyServerDnsInput');
-        const bootstrapDnsInput = getById('bootstrapDnsInput');
         if (dnsProviderSelect && mainDnsInput) {
             dnsProviderSelect.addEventListener('change', () => {
                 const val = dnsProviderSelect.value;
@@ -510,8 +607,6 @@ if (typeof document !== 'undefined') {
                     mainDnsInput.value = 'https://my.ublockdns.com/b6xylfcw';
                 } else if (val === 'controld-hagezi') {
                     mainDnsInput.value = 'https://freedns.controld.com/x-hagezi-ultimate';
-                    if (proxyServerDnsInput) proxyServerDnsInput.value = '76.76.2.2, 76.76.10.2';
-                    if (bootstrapDnsInput) bootstrapDnsInput.value = '76.76.2.2, 76.76.10.2';
                 } else if (val === 'cloudflare-doh') {
                     mainDnsInput.value = 'https://1.1.1.1/dns-query';
                 } else if (val === 'cloudflare-dot') {
@@ -528,21 +623,32 @@ if (typeof document !== 'undefined') {
                     mainDnsInput.value = 'wg';
                 }
                 saveDnsSettings();
+                validateAllDnsInputsUI();
                 showNotification(`Selected DNS: ${dnsProviderSelect.options[dnsProviderSelect.selectedIndex].text}`, 'info');
                 if (confInput && confInput.value.trim()) convert();
             });
         }
 
-        // Real-time re-convert on relevant option changes
+        // Live validation on DNS inputs + Real-time re-convert on change
+        ['mainDnsInput', 'proxyServerDnsInput', 'bootstrapDnsInput', 'directDnsInput'].forEach(id => {
+            const el = getById(id);
+            if (el) {
+                el.addEventListener('input', () => validateAllDnsInputsUI());
+            }
+        });
+
         ['mainDnsInput', 'proxyServerDnsInput', 'bootstrapDnsInput', 'directDnsInput', 'enableIranBypass', 'enableAutoGroup'].forEach(id => {
             const el = getById(id);
             if (el) {
                 el.addEventListener('change', () => {
                     saveDnsSettings();
+                    validateAllDnsInputsUI();
                     if (confInput && confInput.value.trim()) convert();
                 });
             }
         });
+
+        validateAllDnsInputsUI();
 
         // WireGuard / AmneziaWG / Wiresock IPv4 DNS Persistence & Presets
         const WG_DNS_STORAGE_KEY = 'clashGenWgDnsSettings';
@@ -2476,7 +2582,8 @@ function parseUniversalConfigs(rawText) {
             const peer = cfg.peers[0] || {};
             const endpoint = peer.endpoint || '127.0.0.1:51820';
             const [server, port] = endpoint.split(':');
-            let clientIp = (cfg.interface.address || '10.0.0.2/32').split(',').map(s => s.trim()).find(s => !s.includes(':')) || '10.0.0.2/32';
+            let clientIp = (cfg.interface.address || '10.0.0.2').split(',').map(s => s.trim()).find(s => !s.includes(':')) || '10.0.0.2';
+            if (clientIp.includes('/')) clientIp = clientIp.split('/')[0].trim();
             const dnsList = cfg.interface.dns
                 ? cfg.interface.dns.split(',').map(d => d.trim()).filter(Boolean)
                 : ['1.1.1.1', '1.0.0.1'];
@@ -2573,6 +2680,8 @@ function serializeProxyToClash(p) {
             res += `\n    mtu: ${p.mtu}`;
         }
 
+        res += `\n    remote-dns-resolve: true\n    dns: [1.1.1.1, 8.8.8.8]`;
+
         if (isAwg) {
             res += `\n    amnezia-wg-option:`;
             if (amnezia.jc !== undefined) res += `\n      jc: ${amnezia.jc}`;
@@ -2584,7 +2693,10 @@ function serializeProxyToClash(p) {
             if (amnezia.h2 !== undefined) res += `\n      h2: ${amnezia.h2}`;
             if (amnezia.h3 !== undefined) res += `\n      h3: ${amnezia.h3}`;
             if (amnezia.h4 !== undefined) res += `\n      h4: ${amnezia.h4}`;
-            if (amnezia.i1) res += `\n      i1: ${amnezia.i1}`;
+            if (amnezia.i1) {
+                const i1Clean = String(amnezia.i1).replace(/^'|'$/g, '');
+                res += `\n      i1: '${i1Clean}'`;
+            }
         }
         return res;
     }
@@ -2997,8 +3109,8 @@ function convert() {
     const enableAuto = getById('enableAutoGroup')?.checked ?? true;
     const dnsMode = getById('dnsMode')?.value || 'redir-host-proxy';
     const mainDns = (getById('mainDnsInput')?.value || '').trim() || 'https://my.ublockdns.com/b6xylfcw';
-    const proxyServerDns = (getById('proxyServerDnsInput')?.value || '').trim() || '1.1.1.1, 8.8.8.8';
-    const bootstrapDns = (getById('bootstrapDnsInput')?.value || '').trim() || '1.1.1.1, 1.0.0.1';
+    const proxyServerDns = (getById('proxyServerDnsInput')?.value || '').trim() || 'system';
+    const bootstrapDns = (getById('bootstrapDnsInput')?.value || '').trim() || 'https://1.1.1.1/dns-query, https://8.8.8.8/dns-query';
     const directDns = (getById('directDnsInput')?.value || '').trim() || 'system';
     const customMtuVal = parseInt(getById('customMTU')?.value);
 
@@ -3043,6 +3155,14 @@ function convert() {
 
     // Generate output based on selected format
     if (selectedFormat === 'clash') {
+        if (typeof validateAllDnsInputsUI === 'function') {
+            const dnsErr = validateAllDnsInputsUI();
+            if (dnsErr) {
+                showNotification(dnsErr.message, 'error');
+                if (dnsErr.input && typeof dnsErr.input.focus === 'function') dnsErr.input.focus();
+                return;
+            }
+        }
         const bypassValues = Array.from(document.querySelectorAll('#customBypassList .bypass-input')).map(i => i.value);
         generatedClashYaml = buildClashYaml({
             proxies,
@@ -3379,6 +3499,185 @@ function parseBypassEntry(raw) {
     }
 
     return { error: 'Invalid IP, CIDR, domain, or URL' };
+}
+
+function validateDnsField(fieldType, rawValue, { dnsMode = 'redir-host-proxy' } = {}) {
+    const entries = String(rawValue || '').split(/[,\n]+/).map(s => s.trim()).filter(Boolean);
+
+    const isValidIpv4 = (str) => {
+        const parts = str.split('.');
+        if (parts.length !== 4) return false;
+        return parts.every(p => /^\d+$/.test(p) && Number(p) >= 0 && Number(p) <= 255);
+    };
+
+    const isFakeIpRange = (ip) => {
+        if (!isValidIpv4(ip)) return false;
+        const [a, b] = ip.split('.').map(Number);
+        return a === 198 && (b === 18 || b === 19);
+    };
+
+    const isValidIpOrPort = (str) => {
+        if (isValidIpv4(str)) return { ok: true, ip: str };
+        const v4Port = str.match(/^(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})$/);
+        if (v4Port && isValidIpv4(v4Port[1])) {
+            const port = Number(v4Port[2]);
+            if (port >= 1 && port <= 65535) return { ok: true, ip: v4Port[1] };
+        }
+        if (/^\[[0-9a-fA-F:]+\](?::\d{1,5})?$/.test(str) || (/^[0-9a-fA-F:]+$/.test(str) && str.includes(':'))) {
+            return { ok: true, ip: str.replace(/^\[|\](?::\d+)?$/g, '') };
+        }
+        return { ok: false };
+    };
+
+    const parseDnsUrl = (entry) => {
+        const core = entry.split('#')[0].trim();
+        const protoMatch = core.match(/^(https?|tls|quic|udp|tcp|dhcp|rcode):\/\/(.+)$/i);
+        if (!protoMatch) return null;
+        const proto = protoMatch[1].toLowerCase();
+        if (proto === 'dhcp' || proto === 'rcode') {
+            return { proto, host: protoMatch[2], isIp: false };
+        }
+        try {
+            const u = new URL(core);
+            const host = u.hostname.replace(/^\[|\]$/g, '');
+            const isIp = isValidIpv4(host) || (host.includes(':') && /^[0-9a-fA-F:]+$/.test(host));
+            return { proto, host, isIp };
+        } catch (e) {
+            return null;
+        }
+    };
+
+    const IRAN_DIRECT_IPS = new Set(['178.22.122.100', '185.51.200.2', '10.202.10.10', '10.202.10.202', '10.202.10.102']);
+    const SAFE_BOOTSTRAP = 'https://1.1.1.1/dns-query, https://8.8.8.8/dns-query';
+
+    if (fieldType === 'bootstrap') {
+        if (!entries.length) {
+            return { status: 'error', message: 'Bootstrap Nameserver cannot be empty.', quickFix: SAFE_BOOTSTRAP };
+        }
+        let hasPlainForeignIp = false;
+        for (const entry of entries) {
+            if (entry.includes('#')) {
+                return { status: 'error', message: 'Bootstrap Nameserver cannot contain #PROXY or tags.', quickFix: SAFE_BOOTSTRAP };
+            }
+            if (/^(system|dhcp:\/\/system)$/i.test(entry)) {
+                return { status: 'error', message: 'default-nameserver cannot be "system" — Mihomo requires an IP or IP-based DoH/DoT.', quickFix: SAFE_BOOTSTRAP };
+            }
+            const parsedUrl = parseDnsUrl(entry);
+            if (parsedUrl) {
+                if (parsedUrl.proto === 'dhcp' || parsedUrl.proto === 'rcode' || !parsedUrl.isIp) {
+                    return { status: 'error', message: 'Bootstrap Nameserver cannot use a domain name (causes circular DNS lockup). Use an IP or IP-based DoH/DoT.', quickFix: SAFE_BOOTSTRAP };
+                }
+                if (isFakeIpRange(parsedUrl.host)) {
+                    return { status: 'error', message: '198.18.x.x conflicts with Clash Fake-IP range.', quickFix: SAFE_BOOTSTRAP };
+                }
+                if (!['https', 'tls', 'quic'].includes(parsedUrl.proto) && !IRAN_DIRECT_IPS.has(parsedUrl.host)) {
+                    hasPlainForeignIp = true;
+                }
+                continue;
+            }
+            const ipRes = isValidIpOrPort(entry);
+            if (ipRes.ok) {
+                if (isFakeIpRange(ipRes.ip)) {
+                    return { status: 'error', message: '198.18.x.x conflicts with Clash Fake-IP range.', quickFix: SAFE_BOOTSTRAP };
+                }
+                if (!IRAN_DIRECT_IPS.has(ipRes.ip)) {
+                    hasPlainForeignIp = true;
+                }
+                continue;
+            }
+            return { status: 'error', message: `Invalid Bootstrap entry "${entry}". Use an IP or IP-based DoH/DoT (e.g. https://1.1.1.1/dns-query).`, quickFix: SAFE_BOOTSTRAP };
+        }
+        if (hasPlainForeignIp) {
+            return { status: 'warning', message: 'Plain UDP/53 IPs are often blocked in Iran. Recommended: https://1.1.1.1/dns-query, https://8.8.8.8/dns-query', quickFix: SAFE_BOOTSTRAP };
+        }
+        return { status: 'valid', message: '' };
+    }
+
+    if (fieldType === 'proxyServer') {
+        if (!entries.length) return { status: 'valid', message: '' };
+        for (const entry of entries) {
+            if (/#proxy\b/i.test(entry)) {
+                return { status: 'error', message: 'Proxy Server DNS must not contain #PROXY (causes chicken-and-egg lockup).', quickFix: 'system' };
+            }
+            if (/^system$/i.test(entry)) continue;
+            const parsedUrl = parseDnsUrl(entry);
+            if (parsedUrl) {
+                if (parsedUrl.isIp && isFakeIpRange(parsedUrl.host)) {
+                    return { status: 'error', message: '198.18.x.x conflicts with Clash Fake-IP range.', quickFix: 'system' };
+                }
+                continue;
+            }
+            const ipRes = isValidIpOrPort(entry);
+            if (ipRes.ok) {
+                if (isFakeIpRange(ipRes.ip)) {
+                    return { status: 'error', message: '198.18.x.x conflicts with Clash Fake-IP range.', quickFix: 'system' };
+                }
+                continue;
+            }
+            return { status: 'error', message: `Invalid Proxy Server DNS "${entry}". Use "system", an IP, or a DoH/DoT URL.`, quickFix: 'system' };
+        }
+        return { status: 'valid', message: '' };
+    }
+
+    if (fieldType === 'direct') {
+        if (!entries.length) return { status: 'valid', message: '' };
+        for (const entry of entries) {
+            if (/#proxy\b/i.test(entry)) {
+                return { status: 'error', message: 'Direct DNS is for DIRECT traffic and must not contain #PROXY.', quickFix: 'system' };
+            }
+            if (/^system$/i.test(entry)) continue;
+            const parsedUrl = parseDnsUrl(entry);
+            if (parsedUrl) {
+                if (parsedUrl.isIp && isFakeIpRange(parsedUrl.host)) {
+                    return { status: 'error', message: '198.18.x.x conflicts with Clash Fake-IP range.', quickFix: 'system' };
+                }
+                continue;
+            }
+            const ipRes = isValidIpOrPort(entry);
+            if (ipRes.ok) {
+                if (isFakeIpRange(ipRes.ip)) {
+                    return { status: 'error', message: '198.18.x.x conflicts with Clash Fake-IP range.', quickFix: 'system' };
+                }
+                continue;
+            }
+            return { status: 'error', message: `Invalid Direct DNS "${entry}". Use "system", an IP, or a DoH/DoT URL.`, quickFix: 'system' };
+        }
+        return { status: 'valid', message: '' };
+    }
+
+    if (fieldType === 'main') {
+        if (!entries.length) {
+            return { status: 'error', message: 'DNS Server URL / IP cannot be empty.', quickFix: 'https://my.ublockdns.com/b6xylfcw' };
+        }
+        for (const entry of entries) {
+            if (/^wg$/i.test(entry)) continue;
+            if (/^system$/i.test(entry)) {
+                if (dnsMode === 'redir-host-proxy') {
+                    return { status: 'error', message: '"system" cannot be used with #PROXY mode. Enter a DoH/DoT/IP or switch DNS Resolution Mode.', quickFix: 'https://1.1.1.1/dns-query' };
+                }
+                continue;
+            }
+            const parsedUrl = parseDnsUrl(entry);
+            if (parsedUrl) {
+                if (parsedUrl.isIp && isFakeIpRange(parsedUrl.host)) {
+                    return { status: 'error', message: '198.18.x.x conflicts with Clash Fake-IP range.', quickFix: 'https://1.1.1.1/dns-query' };
+                }
+                continue;
+            }
+            const ipRes = isValidIpOrPort(entry);
+            if (ipRes.ok) {
+                if (isFakeIpRange(ipRes.ip)) {
+                    return { status: 'error', message: '198.18.x.x conflicts with Clash Fake-IP range.', quickFix: 'https://1.1.1.1/dns-query' };
+                }
+                continue;
+            }
+            const fixSuggestion = /^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/.test(entry) ? `https://${entry}` : 'https://my.ublockdns.com/b6xylfcw';
+            return { status: 'error', message: `Invalid DNS "${entry}". Include protocol (https://, tls://, quic://) or valid IP.`, quickFix: fixSuggestion };
+        }
+        return { status: 'valid', message: '' };
+    }
+
+    return { status: 'valid', message: '' };
 }
 
 function collectCustomBypass(rawItems) {
@@ -3986,6 +4285,7 @@ if (typeof module !== 'undefined' && module.exports) {
         buildSingleAwgConf,
         parseBypassEntry,
         collectCustomBypass,
+        validateDnsField,
         DEFAULT_I1,
         SAMPLE_UNIVERSAL_CONFIG
     };

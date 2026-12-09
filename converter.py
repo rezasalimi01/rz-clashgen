@@ -203,8 +203,8 @@ def parse_wireguard(content: str) -> List[Dict[str, Any]]:
         peer = cfg['peers'][0] if cfg['peers'] else {}
         endpoint = peer.get('endpoint', '127.0.0.1:51820')
         server, port = endpoint.split(':') if ':' in endpoint else (endpoint, '51820')
-        raw_addr = settings.get('address') or cfg['interface'].get('address', '10.0.0.2/32') if 'settings' in locals() else cfg['interface'].get('address', '10.0.0.2/32')
-        client_ip = next((a.strip() for a in str(raw_addr).split(',') if a.strip() and ':' not in a), '10.0.0.2/32')
+        raw_addr = cfg['interface'].get('address', '10.0.0.2')
+        client_ip = (next((a.strip() for a in str(raw_addr).split(',') if a.strip() and ':' not in a), '10.0.0.2')).split('/')[0].strip()
         raw_dns = cfg['interface'].get('dns', '')
         dns_list = [d.strip() for d in raw_dns.split(',') if d.strip()] if raw_dns else ['1.1.1.1', '1.0.0.1']
         raw_allowed = peer.get('allowedips', '0.0.0.0/0')
@@ -1278,7 +1278,7 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
     type: wireguard
     server: {server}
     port: {port}
-    ip: {p.get('ip', '10.0.0.2/32')}
+    ip: {str(p.get('ip', '10.0.0.2')).split('/')[0].strip()}
     private-key: "{p.get('private_key', '')}"
     public-key: "{p.get('public_key', '')}"
     allowed-ips: [{allowed_str}]
@@ -1287,6 +1287,7 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
             res += f"""\n    pre-shared-key: "{p['preshared_key']}\""""
         if p.get('mtu'):
             res += f"""\n    mtu: {p['mtu']}"""
+        res += "\n    remote-dns-resolve: true\n    dns: [1.1.1.1, 8.8.8.8]"
 
         # AmneziaWG obfuscation
         if any(k in awg for k in ('jc', 'jmin', 'jmax', 's1', 's2', 'h1', 'h2', 'h3', 'h4', 'i1')):
@@ -1295,7 +1296,8 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
                 if k in awg:
                     res += f"""\n      {k}: {awg[k]}"""
             if 'i1' in awg:
-                res += f"""\n      i1: {awg['i1']}"""
+                i1_clean = str(awg['i1']).strip("'")
+                res += f"""\n      i1: '{i1_clean}'"""
         return res
 
     elif ptype == 'openvpn':
