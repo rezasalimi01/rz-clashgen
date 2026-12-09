@@ -457,7 +457,7 @@ if (typeof document !== 'undefined') {
                     dnsProvider: getById('dnsProvider')?.value || 'nextdns',
                     mainDns: getById('mainDnsInput')?.value || '',
                     proxyServerDns: getById('proxyServerDnsInput')?.value || '',
-                    bootstrapPreset: getById('bootstrapPresetSelect')?.value || 'doh-ip',
+                    bootstrapPreset: getById('bootstrapPresetSelect')?.value || 'plain-ip',
                     bootstrapDns: getById('bootstrapDnsInput')?.value || '',
                     directDns: getById('directDnsInput')?.value || ''
                 };
@@ -600,13 +600,18 @@ if (typeof document !== 'undefined') {
         // DNS Provider Preset Selector
         const dnsProviderSelect = getById('dnsProvider');
         const mainDnsInput = getById('mainDnsInput');
+        const proxyServerDnsInput = getById('proxyServerDnsInput');
         if (dnsProviderSelect && mainDnsInput) {
             dnsProviderSelect.addEventListener('change', () => {
                 const val = dnsProviderSelect.value;
                 if (val === 'nextdns') {
                     mainDnsInput.value = 'https://my.ublockdns.com/b6xylfcw';
+                    if (proxyServerDnsInput) proxyServerDnsInput.value = '1.1.1.1, 8.8.8.8';
+                    if (bootstrapDnsInput) bootstrapDnsInput.value = '1.1.1.1, 1.0.0.1';
                 } else if (val === 'controld-hagezi') {
                     mainDnsInput.value = 'https://freedns.controld.com/x-hagezi-ultimate';
+                    if (proxyServerDnsInput) proxyServerDnsInput.value = '76.76.2.2, 76.76.10.2';
+                    if (bootstrapDnsInput) bootstrapDnsInput.value = '76.76.2.2, 76.76.10.2';
                 } else if (val === 'cloudflare-doh') {
                     mainDnsInput.value = 'https://1.1.1.1/dns-query';
                 } else if (val === 'cloudflare-dot') {
@@ -622,6 +627,7 @@ if (typeof document !== 'undefined') {
                 } else if (val === 'wg') {
                     mainDnsInput.value = 'wg';
                 }
+                syncBootstrapPresetFromInput();
                 saveDnsSettings();
                 validateAllDnsInputsUI();
                 showNotification(`Selected DNS: ${dnsProviderSelect.options[dnsProviderSelect.selectedIndex].text}`, 'info');
@@ -3109,8 +3115,8 @@ function convert() {
     const enableAuto = getById('enableAutoGroup')?.checked ?? true;
     const dnsMode = getById('dnsMode')?.value || 'redir-host-proxy';
     const mainDns = (getById('mainDnsInput')?.value || '').trim() || 'https://my.ublockdns.com/b6xylfcw';
-    const proxyServerDns = (getById('proxyServerDnsInput')?.value || '').trim() || 'system';
-    const bootstrapDns = (getById('bootstrapDnsInput')?.value || '').trim() || 'https://1.1.1.1/dns-query, https://8.8.8.8/dns-query';
+    const proxyServerDns = (getById('proxyServerDnsInput')?.value || '').trim() || '1.1.1.1, 8.8.8.8';
+    const bootstrapDns = (getById('bootstrapDnsInput')?.value || '').trim() || '1.1.1.1, 1.0.0.1';
     const directDns = (getById('directDnsInput')?.value || '').trim() || 'system';
     const customMtuVal = parseInt(getById('customMTU')?.value);
 
@@ -3547,14 +3553,12 @@ function validateDnsField(fieldType, rawValue, { dnsMode = 'redir-host-proxy' } 
         }
     };
 
-    const IRAN_DIRECT_IPS = new Set(['178.22.122.100', '185.51.200.2', '10.202.10.10', '10.202.10.202', '10.202.10.102']);
-    const SAFE_BOOTSTRAP = 'https://1.1.1.1/dns-query, https://8.8.8.8/dns-query';
+    const SAFE_BOOTSTRAP = '1.1.1.1, 1.0.0.1';
 
     if (fieldType === 'bootstrap') {
         if (!entries.length) {
             return { status: 'error', message: 'Bootstrap Nameserver cannot be empty.', quickFix: SAFE_BOOTSTRAP };
         }
-        let hasPlainForeignIp = false;
         for (const entry of entries) {
             if (entry.includes('#')) {
                 return { status: 'error', message: 'Bootstrap Nameserver cannot contain #PROXY or tags.', quickFix: SAFE_BOOTSTRAP };
@@ -3570,9 +3574,6 @@ function validateDnsField(fieldType, rawValue, { dnsMode = 'redir-host-proxy' } 
                 if (isFakeIpRange(parsedUrl.host)) {
                     return { status: 'error', message: '198.18.x.x conflicts with Clash Fake-IP range.', quickFix: SAFE_BOOTSTRAP };
                 }
-                if (!['https', 'tls', 'quic'].includes(parsedUrl.proto) && !IRAN_DIRECT_IPS.has(parsedUrl.host)) {
-                    hasPlainForeignIp = true;
-                }
                 continue;
             }
             const ipRes = isValidIpOrPort(entry);
@@ -3580,15 +3581,9 @@ function validateDnsField(fieldType, rawValue, { dnsMode = 'redir-host-proxy' } 
                 if (isFakeIpRange(ipRes.ip)) {
                     return { status: 'error', message: '198.18.x.x conflicts with Clash Fake-IP range.', quickFix: SAFE_BOOTSTRAP };
                 }
-                if (!IRAN_DIRECT_IPS.has(ipRes.ip)) {
-                    hasPlainForeignIp = true;
-                }
                 continue;
             }
-            return { status: 'error', message: `Invalid Bootstrap entry "${entry}". Use an IP or IP-based DoH/DoT (e.g. https://1.1.1.1/dns-query).`, quickFix: SAFE_BOOTSTRAP };
-        }
-        if (hasPlainForeignIp) {
-            return { status: 'warning', message: 'Plain UDP/53 IPs are often blocked in Iran. Recommended: https://1.1.1.1/dns-query, https://8.8.8.8/dns-query', quickFix: SAFE_BOOTSTRAP };
+            return { status: 'error', message: `Invalid Bootstrap entry "${entry}". Use an IP (1.1.1.1) or IP-based DoH/DoT.`, quickFix: SAFE_BOOTSTRAP };
         }
         return { status: 'valid', message: '' };
     }
@@ -3597,24 +3592,26 @@ function validateDnsField(fieldType, rawValue, { dnsMode = 'redir-host-proxy' } 
         if (!entries.length) return { status: 'valid', message: '' };
         for (const entry of entries) {
             if (/#proxy\b/i.test(entry)) {
-                return { status: 'error', message: 'Proxy Server DNS must not contain #PROXY (causes chicken-and-egg lockup).', quickFix: 'system' };
+                return { status: 'error', message: 'Proxy Server DNS must not contain #PROXY (causes chicken-and-egg lockup).', quickFix: '1.1.1.1, 8.8.8.8' };
             }
-            if (/^system$/i.test(entry)) continue;
+            if (/^(system|dhcp:\/\/system)$/i.test(entry)) {
+                return { status: 'error', message: 'proxy-server-nameserver cannot be "system" — causes DNS fallback to system/leak in Clash.', quickFix: '1.1.1.1, 8.8.8.8' };
+            }
             const parsedUrl = parseDnsUrl(entry);
             if (parsedUrl) {
                 if (parsedUrl.isIp && isFakeIpRange(parsedUrl.host)) {
-                    return { status: 'error', message: '198.18.x.x conflicts with Clash Fake-IP range.', quickFix: 'system' };
+                    return { status: 'error', message: '198.18.x.x conflicts with Clash Fake-IP range.', quickFix: '1.1.1.1, 8.8.8.8' };
                 }
                 continue;
             }
             const ipRes = isValidIpOrPort(entry);
             if (ipRes.ok) {
                 if (isFakeIpRange(ipRes.ip)) {
-                    return { status: 'error', message: '198.18.x.x conflicts with Clash Fake-IP range.', quickFix: 'system' };
+                    return { status: 'error', message: '198.18.x.x conflicts with Clash Fake-IP range.', quickFix: '1.1.1.1, 8.8.8.8' };
                 }
                 continue;
             }
-            return { status: 'error', message: `Invalid Proxy Server DNS "${entry}". Use "system", an IP, or a DoH/DoT URL.`, quickFix: 'system' };
+            return { status: 'error', message: `Invalid Proxy Server DNS "${entry}". Use an IP (1.1.1.1, 8.8.8.8) or DoH/DoT URL.`, quickFix: '1.1.1.1, 8.8.8.8' };
         }
         return { status: 'valid', message: '' };
     }

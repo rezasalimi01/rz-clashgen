@@ -29,8 +29,8 @@ const DNS_PRESETS = {
   },
   controld: {
     main: 'https://freedns.controld.com/x-hagezi-ultimate',
-    proxyServer: 'system',
-    bootstrap: 'https://1.1.1.1/dns-query, https://8.8.8.8/dns-query'
+    proxyServer: '76.76.2.2, 76.76.10.2',
+    bootstrap: '76.76.2.2, 76.76.10.2'
   },
   cloudflare: {
     main: 'https://1.1.1.1/dns-query',
@@ -1315,7 +1315,13 @@ function sanitizeDnsParam(rawValue, fieldType, fallback, dnsMode = 'redir-host-p
       if (u) return u.isIp && !isFakeIp(u.host);
       return isValidIpOrPort(entry);
     }
-    if (fieldType === 'proxyServer' || fieldType === 'direct') {
+    if (fieldType === 'proxyServer') {
+      if (/#proxy\b/i.test(entry) || /^(system|dhcp:\/\/system)$/i.test(entry)) return false;
+      const u = parseUrl(entry);
+      if (u) return !(u.isIp && isFakeIp(u.host));
+      return isValidIpOrPort(entry);
+    }
+    if (fieldType === 'direct') {
       if (/#proxy\b/i.test(entry)) return false;
       if (/^system$/i.test(entry)) return true;
       const u = parseUrl(entry);
@@ -1746,7 +1752,22 @@ function renderBuilderHtml(origin) {
     }
     .pill.valid { color: var(--primary); border-color: rgba(83, 234, 253, 0.35); background: var(--primary-light); }
     .pill.invalid { color: var(--danger); border-color: rgba(248, 113, 113, 0.4); background: rgba(248, 113, 113, 0.1); }
-    .is-invalid { border-color: var(--danger) !important; }
+    .is-invalid { border-color: var(--danger) !important; box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.16); }
+    .is-warning { border-color: #f59e0b !important; box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.16); }
+    .is-valid { border-color: rgba(83, 234, 253, 0.45); }
+    .dns-feedback {
+      display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
+      margin-top: 0.35rem; padding: 0.4rem 0.6rem; border-radius: 6px; font-size: 0.74rem; line-height: 1.35;
+    }
+    .dns-feedback.error { color: #fca5a5; background: rgba(248, 113, 113, 0.12); border: 1px solid rgba(248, 113, 113, 0.35); }
+    .dns-feedback.warning { color: #fcd34d; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); }
+    .dns-quick-fix {
+      flex-shrink: 0; padding: 0.2rem 0.55rem; border-radius: 5px;
+      border: 1px solid rgba(83, 234, 253, 0.45); background: rgba(83, 234, 253, 0.14);
+      color: var(--primary); font-size: 0.7rem; font-weight: 600; cursor: pointer;
+    }
+    .dns-quick-fix:hover { background: rgba(83, 234, 253, 0.25); }
+    .setting-hint { display: block; font-size: 0.72rem; color: var(--text-secondary); margin-top: 0.3rem; }
     .err-msg { font-size: 0.72rem; color: var(--danger); margin-top: 0.2rem; display: block; }
     .hidden { display: none !important; }
     .toast {
@@ -1834,33 +1855,50 @@ function renderBuilderHtml(origin) {
               <option value="fake-ip">Fake-IP (Zero DNS Leak, Remote Server DNS)</option>
               <option value="redir-host-direct">Redir-Host Direct (Local Encrypted DoH)</option>
             </select>
+            <small class="setting-hint" id="dnsModeHint">All international DNS queries are routed encrypted through the PROXY tunnel with #PROXY tag.</small>
           </div>
           <div class="form-group">
             <label class="form-label" for="dnsProvider">DNS Provider &amp; Protocol</label>
             <select id="dnsProvider" class="modern-select">
               <option value="nextdns" selected>NextDNS Profile (DoH Ad/Tracker Blocking)</option>
-              <option value="controld">Control D + Hagezi Ultimate (76.76.2.2)</option>
-              <option value="cloudflare">Cloudflare DoH (1.1.1.1)</option>
+              <option value="controld">Control D + Hagezi Ultimate (DoH Ad/Tracker Blocking)</option>
+              <option value="cloudflare">Cloudflare DoH (https://1.1.1.1/dns-query)</option>
               <option value="cloudflare-dot">Cloudflare DoT (tls://1.1.1.1)</option>
-              <option value="quad9">Quad9 DoH</option>
-              <option value="google">Google DoH</option>
-              <option value="adguard">AdGuard DoH</option>
-              <option value="adguard-doq">AdGuard DoQ (quic://)</option>
-              <option value="custom">Custom DNS URL / IP</option>
+              <option value="quad9">Quad9 DoH (https://dns.quad9.net/dns-query)</option>
+              <option value="google">Google DoH (https://dns.google/dns-query)</option>
+              <option value="adguard">AdGuard DoH (https://dns.adguard-dns.com/dns-query)</option>
+              <option value="adguard-doq">AdGuard DoQ (quic://dns.adguard.com:784)</option>
+              <option value="custom">Custom DoH / DoT / DoQ / IP</option>
             </select>
           </div>
-          <div id="customDnsFields" class="hidden">
+          <div id="customDnsFields">
             <div class="form-group">
-              <label class="form-label" for="customDnsInput">Custom Main DNS</label>
-              <input type="text" id="customDnsInput" class="modern-input" placeholder="https://... or tls://... or 1.1.1.1" />
+              <label class="form-label" for="customDnsInput">DNS Server URL / IP</label>
+              <input type="text" id="customDnsInput" class="modern-input" value="https://my.ublockdns.com/b6xylfcw" placeholder="https://... or tls://... or quic://..." autocomplete="off" spellcheck="false" />
+              <div id="customDnsFeedback" class="dns-feedback hidden"></div>
             </div>
             <div class="form-group">
               <label class="form-label" for="proxyDnsInput">Proxy Server DNS (Bootstrap)</label>
-              <input type="text" id="proxyDnsInput" class="modern-input" value="1.1.1.1, 8.8.8.8" />
+              <input type="text" id="proxyDnsInput" class="modern-input" value="1.1.1.1, 8.8.8.8" placeholder="1.1.1.1, 8.8.8.8" autocomplete="off" spellcheck="false" />
+              <small class="setting-hint">Resolves proxy server domain names without chicken-and-egg lockups</small>
+              <div id="proxyDnsFeedback" class="dns-feedback hidden"></div>
             </div>
             <div class="form-group">
-              <label class="form-label" for="bootstrapInput">Bootstrap Nameserver</label>
-              <input type="text" id="bootstrapInput" class="modern-input" value="1.1.1.1, 1.0.0.1" />
+              <label class="form-label" for="bootstrapPresetSelect">Bootstrap Nameserver</label>
+              <select id="bootstrapPresetSelect" class="modern-select" style="margin-bottom: 0.45rem;">
+                <option value="plain-ip" selected>Cloudflare Plain IP (1.1.1.1, 1.0.0.1 — Recommended)</option>
+                <option value="iran-ip">Iranian Direct IP (Shecan / 403)</option>
+                <option value="doh-ip">Encrypted DoH IP (https://1.1.1.1/dns-query)</option>
+                <option value="dot-ip">Encrypted DoT IP (tls://1.1.1.1, tls://8.8.8.8)</option>
+                <option value="custom">Custom (IP / DoH-IP / DoT-IP)</option>
+              </select>
+              <input type="text" id="bootstrapInput" class="modern-input" value="1.1.1.1, 1.0.0.1" placeholder="1.1.1.1, 1.0.0.1" autocomplete="off" spellcheck="false" />
+              <div id="bootstrapFeedback" class="dns-feedback hidden"></div>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="directDnsInput">Direct DNS (Iran / LAN)</label>
+              <input type="text" id="directDnsInput" class="modern-input" value="system" placeholder="system" autocomplete="off" spellcheck="false" />
+              <div id="directDnsFeedback" class="dns-feedback hidden"></div>
             </div>
           </div>
         </div>
@@ -2039,6 +2077,219 @@ function renderBuilderHtml(origin) {
         if (shouldFocus) inp.focus();
       }
 
+      var DNS_PROVIDER_URLS = {
+        nextdns: 'https://my.ublockdns.com/b6xylfcw',
+        controld: 'https://freedns.controld.com/x-hagezi-ultimate',
+        cloudflare: 'https://1.1.1.1/dns-query',
+        'cloudflare-dot': 'tls://1.1.1.1',
+        quad9: 'https://dns.quad9.net/dns-query',
+        google: 'https://dns.google/dns-query',
+        adguard: 'https://dns.adguard-dns.com/dns-query',
+        'adguard-doq': 'quic://dns.adguard.com:784'
+      };
+      var BOOTSTRAP_PRESETS = {
+        'doh-ip': 'https://1.1.1.1/dns-query, https://8.8.8.8/dns-query',
+        'dot-ip': 'tls://1.1.1.1, tls://8.8.8.8',
+        'iran-ip': '178.22.122.100, 185.51.200.2',
+        'plain-ip': '1.1.1.1, 1.0.0.1'
+      };
+
+      function updateDnsModeHint(val) {
+        var hint = el('dnsModeHint');
+        if (!hint) return;
+        if (val === 'fake-ip') {
+          hint.textContent = 'Fake-IP responds in 0ms; domain is resolved by remote server matching its country (100% leak-proof).';
+        } else if (val === 'redir-host-proxy') {
+          hint.textContent = 'All international DNS queries are routed encrypted through the PROXY tunnel with #PROXY tag.';
+        } else {
+          hint.textContent = 'Real IP resolution using encrypted local DoH/DoT upstream.';
+        }
+      }
+
+      function syncBootstrapPresetFromInput() {
+        var sel = el('bootstrapPresetSelect');
+        var inp = el('bootstrapInput');
+        if (!sel || !inp) return;
+        var norm = inp.value.split(/[,\\n]+/).map(function(s) { return s.trim(); }).filter(Boolean).join(', ');
+        var matchedKey = null;
+        Object.keys(BOOTSTRAP_PRESETS).forEach(function(k) {
+          if (BOOTSTRAP_PRESETS[k] === norm) matchedKey = k;
+        });
+        sel.value = matchedKey || 'custom';
+      }
+
+      function validateDnsField(fieldType, rawValue, dnsMode) {
+        var entries = String(rawValue || '').split(/[,\\n]+/).map(function(s) { return s.trim(); }).filter(Boolean);
+        var isValidIpv4 = function(str) {
+          var parts = str.split('.');
+          return parts.length === 4 && parts.every(function(p) { return /^\\d+$/.test(p) && Number(p) >= 0 && Number(p) <= 255; });
+        };
+        var isFakeIpRange = function(ip) {
+          if (!isValidIpv4(ip)) return false;
+          var parts = ip.split('.').map(Number);
+          return parts[0] === 198 && (parts[1] === 18 || parts[1] === 19);
+        };
+        var isValidIpOrPort = function(str) {
+          if (isValidIpv4(str)) return { ok: true, ip: str };
+          var v4p = str.match(/^(\\d{1,3}(?:\\.\\d{1,3}){3}):(\\d{1,5})$/);
+          if (v4p && isValidIpv4(v4p[1]) && Number(v4p[2]) >= 1 && Number(v4p[2]) <= 65535) return { ok: true, ip: v4p[1] };
+          if (/^\\[[0-9a-fA-F:]+\\](?::\\d{1,5})?$/.test(str) || (/^[0-9a-fA-F:]+$/.test(str) && str.indexOf(':') !== -1)) {
+            return { ok: true, ip: str.replace(/^\\[|\\](?::\\d+)?$/g, '') };
+          }
+          return { ok: false };
+        };
+        var parseDnsUrl = function(entry) {
+          var core = entry.split('#')[0].trim();
+          var m = core.match(/^(https?|tls|quic|udp|tcp|dhcp|rcode):\\/\\/(.+)$/i);
+          if (!m) return null;
+          var proto = m[1].toLowerCase();
+          if (proto === 'dhcp' || proto === 'rcode') return { proto: proto, host: m[2], isIp: false };
+          try {
+            var u = new URL(core);
+            var host = u.hostname.replace(/^\\[|\\]$/g, '');
+            var isIp = isValidIpv4(host) || (host.indexOf(':') !== -1 && /^[0-9a-fA-F:]+$/.test(host));
+            return { proto: proto, host: host, isIp: isIp };
+          } catch (e) { return null; }
+        };
+        var SAFE_BOOT = '1.1.1.1, 1.0.0.1';
+
+        if (fieldType === 'bootstrap') {
+          if (!entries.length) return { status: 'error', message: 'Bootstrap Nameserver cannot be empty.', quickFix: SAFE_BOOT };
+          for (var i = 0; i < entries.length; i++) {
+            var e = entries[i];
+            if (e.indexOf('#') !== -1) return { status: 'error', message: 'Bootstrap Nameserver cannot contain #PROXY or tags.', quickFix: SAFE_BOOT };
+            if (/^(system|dhcp:\\/\\/system)$/i.test(e)) return { status: 'error', message: 'default-nameserver cannot be "system" — Mihomo requires an IP or IP-based DoH/DoT.', quickFix: SAFE_BOOT };
+            var u = parseDnsUrl(e);
+            if (u) {
+              if (u.proto === 'dhcp' || u.proto === 'rcode' || !u.isIp) return { status: 'error', message: 'Bootstrap cannot use a domain name. Use IP or IP-based DoH/DoT.', quickFix: SAFE_BOOT };
+              if (isFakeIpRange(u.host)) return { status: 'error', message: '198.18.x.x conflicts with Clash Fake-IP range.', quickFix: SAFE_BOOT };
+              continue;
+            }
+            var ipr = isValidIpOrPort(e);
+            if (ipr.ok) {
+              if (isFakeIpRange(ipr.ip)) return { status: 'error', message: '198.18.x.x conflicts with Clash Fake-IP range.', quickFix: SAFE_BOOT };
+              continue;
+            }
+            return { status: 'error', message: 'Invalid Bootstrap entry "' + e + '". Use IP (1.1.1.1) or IP-based DoH/DoT.', quickFix: SAFE_BOOT };
+          }
+          return { status: 'valid', message: '' };
+        }
+        if (fieldType === 'proxyServer') {
+          if (!entries.length) return { status: 'valid', message: '' };
+          for (var j = 0; j < entries.length; j++) {
+            var ent = entries[j];
+            if (/#proxy\\b/i.test(ent)) return { status: 'error', message: 'Proxy Server DNS must not contain #PROXY.', quickFix: '1.1.1.1, 8.8.8.8' };
+            if (/^(system|dhcp:\\/\\/system)$/i.test(ent)) return { status: 'error', message: 'proxy-server-nameserver cannot be "system" — causes DNS fallback to system/leak in Clash.', quickFix: '1.1.1.1, 8.8.8.8' };
+            var pu = parseDnsUrl(ent);
+            if (pu) {
+              if (pu.isIp && isFakeIpRange(pu.host)) return { status: 'error', message: '198.18.x.x conflicts with Clash Fake-IP range.', quickFix: '1.1.1.1, 8.8.8.8' };
+              continue;
+            }
+            var ir = isValidIpOrPort(ent);
+            if (ir.ok) {
+              if (isFakeIpRange(ir.ip)) return { status: 'error', message: '198.18.x.x conflicts with Clash Fake-IP range.', quickFix: '1.1.1.1, 8.8.8.8' };
+              continue;
+            }
+            return { status: 'error', message: 'Invalid Proxy Server DNS "' + ent + '". Use an IP (1.1.1.1, 8.8.8.8) or DoH/DoT URL.', quickFix: '1.1.1.1, 8.8.8.8' };
+          }
+          return { status: 'valid', message: '' };
+        }
+        if (fieldType === 'direct') {
+          if (!entries.length) return { status: 'valid', message: '' };
+          for (var dj = 0; dj < entries.length; dj++) {
+            var dent = entries[dj];
+            if (/#proxy\\b/i.test(dent)) return { status: 'error', message: 'Direct DNS must not contain #PROXY.', quickFix: 'system' };
+            if (/^system$/i.test(dent)) continue;
+            var dpu = parseDnsUrl(dent);
+            if (dpu) {
+              if (dpu.isIp && isFakeIpRange(dpu.host)) return { status: 'error', message: '198.18.x.x conflicts with Clash Fake-IP range.', quickFix: 'system' };
+              continue;
+            }
+            var dir = isValidIpOrPort(dent);
+            if (dir.ok) {
+              if (isFakeIpRange(dir.ip)) return { status: 'error', message: '198.18.x.x conflicts with Clash Fake-IP range.', quickFix: 'system' };
+              continue;
+            }
+            return { status: 'error', message: 'Invalid Direct DNS "' + dent + '". Use "system", an IP, or a DoH/DoT URL.', quickFix: 'system' };
+          }
+          return { status: 'valid', message: '' };
+        }
+        if (fieldType === 'main') {
+          if (!entries.length) return { status: 'error', message: 'DNS Server URL / IP cannot be empty.', quickFix: 'https://my.ublockdns.com/b6xylfcw' };
+          for (var k = 0; k < entries.length; k++) {
+            var me = entries[k];
+            if (/^system$/i.test(me)) {
+              if (dnsMode === 'redir-host-proxy') return { status: 'error', message: '"system" cannot be used with #PROXY mode.', quickFix: 'https://1.1.1.1/dns-query' };
+              continue;
+            }
+            var mu = parseDnsUrl(me);
+            if (mu) {
+              if (mu.isIp && isFakeIpRange(mu.host)) return { status: 'error', message: '198.18.x.x conflicts with Clash Fake-IP range.', quickFix: 'https://1.1.1.1/dns-query' };
+              continue;
+            }
+            var mir = isValidIpOrPort(me);
+            if (mir.ok) {
+              if (isFakeIpRange(mir.ip)) return { status: 'error', message: '198.18.x.x conflicts with Clash Fake-IP range.', quickFix: 'https://1.1.1.1/dns-query' };
+              continue;
+            }
+            var sugg = /^[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}/.test(me) ? 'https://' + me : 'https://my.ublockdns.com/b6xylfcw';
+            return { status: 'error', message: 'Invalid DNS "' + me + '". Include protocol (https://, tls://, quic://) or valid IP.', quickFix: sugg };
+          }
+          return { status: 'valid', message: '' };
+        }
+        return { status: 'valid', message: '' };
+      }
+
+      function renderDnsFeedback(inp, fb, res) {
+        if (!inp || !fb) return;
+        inp.classList.remove('is-valid', 'is-warning', 'is-invalid');
+        fb.classList.remove('error', 'warning');
+        fb.innerHTML = '';
+        if (res.status === 'valid') {
+          if (inp.value.trim()) inp.classList.add('is-valid');
+          fb.classList.add('hidden');
+          return;
+        }
+        inp.classList.add(res.status === 'error' ? 'is-invalid' : 'is-warning');
+        fb.classList.add(res.status === 'error' ? 'error' : 'warning');
+        fb.classList.remove('hidden');
+        var sp = document.createElement('span');
+        sp.textContent = res.message;
+        fb.appendChild(sp);
+        if (res.quickFix) {
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'dns-quick-fix';
+          btn.textContent = 'Fix';
+          btn.addEventListener('click', function() {
+            inp.value = res.quickFix;
+            if (inp.id === 'bootstrapInput') syncBootstrapPresetFromInput();
+            savePrefs();
+            buildFinalUrl();
+          });
+          fb.appendChild(btn);
+        }
+      }
+
+      function validateAllDnsInputsUI() {
+        var dnsMode = el('dnsMode').value;
+        var list = [
+          { id: 'customDnsInput', fb: 'customDnsFeedback', type: 'main' },
+          { id: 'proxyDnsInput', fb: 'proxyDnsFeedback', type: 'proxyServer' },
+          { id: 'bootstrapInput', fb: 'bootstrapFeedback', type: 'bootstrap' },
+          { id: 'directDnsInput', fb: 'directDnsFeedback', type: 'direct' }
+        ];
+        var hasErr = false;
+        list.forEach(function(item) {
+          var inp = el(item.id);
+          var fb = el(item.fb);
+          var res = validateDnsField(item.type, inp ? inp.value : '', dnsMode);
+          renderDnsFeedback(inp, fb, res);
+          if (res.status === 'error') hasErr = true;
+        });
+        return !hasErr;
+      }
+
       function savePrefs() {
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify({
@@ -2052,27 +2303,28 @@ function renderBuilderHtml(origin) {
             dnsProvider: el('dnsProvider').value,
             customDns: el('customDnsInput').value,
             proxyDns: el('proxyDnsInput').value,
+            bootstrapPreset: el('bootstrapPresetSelect').value,
             bootstrap: el('bootstrapInput').value,
+            directDns: el('directDnsInput').value,
             bypass: getRawBypassValues()
           }));
         } catch (e) {}
       }
 
       function syncCustomDnsVisibility() {
-        var isCustom = el('dnsProvider').value === 'custom';
-        el('customDnsFields').classList.toggle('hidden', !isCustom);
         var isCustomUa = el('uaPreset').value === 'custom';
         el('customUaGroup').classList.toggle('hidden', !isCustomUa);
       }
 
       function buildFinalUrl() {
+        var dnsValid = validateAllDnsInputsUI();
         var subUrl = el('subUrlInput').value.trim();
         var outEl = el('generatedUrlOutput');
         var copyBtn = el('copyUrlBtn');
         var openBtn = el('openClashBtn');
         var prevBtn = el('previewYamlBtn');
 
-        if (!subUrl || !/^https?:\\/\\//i.test(subUrl)) {
+        if (!dnsValid || !subUrl || !/^https?:\\/\\//i.test(subUrl)) {
           outEl.value = '';
           copyBtn.classList.add('disabled');
           openBtn.classList.add('disabled');
@@ -2086,16 +2338,21 @@ function renderBuilderHtml(origin) {
         params.set('url', subUrl);
 
         var dnsProv = el('dnsProvider').value;
-        if (dnsProv === 'custom') {
-          var cDns = el('customDnsInput').value.trim();
-          if (cDns) params.set('dns', cDns);
-          var pDns = el('proxyDnsInput').value.trim();
-          if (pDns) params.set('proxyDns', pDns);
-          var bDns = el('bootstrapInput').value.trim();
-          if (bDns) params.set('bootstrap', bDns);
+        var cDns = el('customDnsInput').value.trim();
+        if (dnsProv === 'custom' && cDns) {
+          params.set('dns', cDns);
         } else {
           params.set('dns', dnsProv);
         }
+
+        var pDns = el('proxyDnsInput').value.trim();
+        if (pDns) params.set('proxyDns', pDns);
+
+        var bDns = el('bootstrapInput').value.trim();
+        if (bDns) params.set('bootstrap', bDns);
+
+        var dDns = el('directDnsInput').value.trim();
+        if (dDns && dDns !== 'system') params.set('directDns', dDns);
 
         params.set('dnsMode', el('dnsMode').value);
         params.set('iran', el('enableIranBypass').checked ? '1' : '0');
@@ -2136,23 +2393,72 @@ function renderBuilderHtml(origin) {
           if (p.secretKey) el('secretKeyInput').value = p.secretKey;
           if (typeof p.iran === 'boolean') el('enableIranBypass').checked = p.iran;
           if (typeof p.auto === 'boolean') el('enableAutoGroup').checked = p.auto;
-          if (p.dnsMode) el('dnsMode').value = p.dnsMode;
+          if (p.dnsMode) { el('dnsMode').value = p.dnsMode; updateDnsModeHint(p.dnsMode); }
           if (p.dnsProvider) el('dnsProvider').value = p.dnsProvider;
           if (p.customDns) el('customDnsInput').value = p.customDns;
           if (p.proxyDns) el('proxyDnsInput').value = p.proxyDns;
           if (p.bootstrap) el('bootstrapInput').value = p.bootstrap;
+          if (p.bootstrapPreset) el('bootstrapPresetSelect').value = p.bootstrapPreset;
+          else syncBootstrapPresetFromInput();
+          if (p.directDns) el('directDnsInput').value = p.directDns;
           if (Array.isArray(p.bypass) && p.bypass.length) initialBypass = p.bypass;
         }
       } catch (e) {}
 
       syncCustomDnsVisibility();
+      validateAllDnsInputsUI();
       initialBypass.forEach(function(v) { addBypassRow(v, false); });
 
+      el('dnsMode').addEventListener('change', function() {
+        updateDnsModeHint(el('dnsMode').value);
+        buildFinalUrl();
+        savePrefs();
+      });
+
+      el('dnsProvider').addEventListener('change', function() {
+        var val = el('dnsProvider').value;
+        if (DNS_PROVIDER_URLS[val]) {
+          el('customDnsInput').value = DNS_PROVIDER_URLS[val];
+        }
+        if (val === 'controld') {
+          el('proxyDnsInput').value = '76.76.2.2, 76.76.10.2';
+          el('bootstrapInput').value = '76.76.2.2, 76.76.10.2';
+        } else if (val === 'nextdns' || val === 'cloudflare' || val === 'cloudflare-dot') {
+          el('proxyDnsInput').value = '1.1.1.1, 8.8.8.8';
+          el('bootstrapInput').value = '1.1.1.1, 1.0.0.1';
+        }
+        syncBootstrapPresetFromInput();
+        buildFinalUrl();
+        savePrefs();
+      });
+
+      el('customDnsInput').addEventListener('input', function() {
+        var val = el('customDnsInput').value.trim();
+        var matched = null;
+        Object.keys(DNS_PROVIDER_URLS).forEach(function(k) {
+          if (DNS_PROVIDER_URLS[k] === val) matched = k;
+        });
+        el('dnsProvider').value = matched || 'custom';
+      });
+
+      el('bootstrapPresetSelect').addEventListener('change', function() {
+        var val = el('bootstrapPresetSelect').value;
+        if (BOOTSTRAP_PRESETS[val]) {
+          el('bootstrapInput').value = BOOTSTRAP_PRESETS[val];
+        }
+        buildFinalUrl();
+        savePrefs();
+      });
+
+      el('bootstrapInput').addEventListener('input', function() {
+        syncBootstrapPresetFromInput();
+      });
+
       el('addBypassBtn').addEventListener('click', function() { addBypassRow('', true); savePrefs(); });
-      ['subUrlInput', 'customUaInput', 'secretKeyInput', 'customDnsInput', 'proxyDnsInput', 'bootstrapInput'].forEach(function(id) {
+      ['subUrlInput', 'customUaInput', 'secretKeyInput', 'customDnsInput', 'proxyDnsInput', 'bootstrapInput', 'directDnsInput'].forEach(function(id) {
         el(id).addEventListener('input', function() { buildFinalUrl(); savePrefs(); });
       });
-      ['uaPreset', 'enableIranBypass', 'enableAutoGroup', 'dnsMode', 'dnsProvider'].forEach(function(id) {
+      ['uaPreset', 'enableIranBypass', 'enableAutoGroup'].forEach(function(id) {
         el(id).addEventListener('change', function() { syncCustomDnsVisibility(); buildFinalUrl(); savePrefs(); });
       });
 
@@ -2255,8 +2561,8 @@ export default {
     const dnsParam = (params.get('dns') || 'nextdns').trim();
     const preset = DNS_PRESETS[dnsParam.toLowerCase()];
     const mainDns = sanitizeDnsParam(preset ? preset.main : dnsParam, 'main', 'https://my.ublockdns.com/b6xylfcw', dnsMode);
-    const proxyServerDns = sanitizeDnsParam(params.get('proxyDns') || (preset ? preset.proxyServer : 'system'), 'proxyServer', 'system', dnsMode);
-    const bootstrapDns = sanitizeDnsParam(params.get('bootstrap') || (preset ? preset.bootstrap : 'https://1.1.1.1/dns-query, https://8.8.8.8/dns-query'), 'bootstrap', 'https://1.1.1.1/dns-query, https://8.8.8.8/dns-query', dnsMode);
+    const proxyServerDns = sanitizeDnsParam(params.get('proxyDns') || (preset ? preset.proxyServer : '1.1.1.1, 8.8.8.8'), 'proxyServer', '1.1.1.1, 8.8.8.8', dnsMode);
+    const bootstrapDns = sanitizeDnsParam(params.get('bootstrap') || (preset ? preset.bootstrap : '1.1.1.1, 1.0.0.1'), 'bootstrap', '1.1.1.1, 1.0.0.1', dnsMode);
     const directDns = sanitizeDnsParam(params.get('directDns') || 'system', 'direct', 'system', dnsMode);
 
     const enableIran = params.get('iran') !== '0';
