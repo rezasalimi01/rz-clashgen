@@ -343,7 +343,7 @@ if (typeof document !== 'undefined') {
         });
 
         // WireGuard Clash Output Mode Segmented Buttons
-        document.querySelectorAll('.wg-seg-btn').forEach(btn => {
+        document.querySelectorAll('#wgClashModeCard .wg-seg-btn').forEach(btn => {
             btn.addEventListener('click', () => {
                 const mode = btn.getAttribute('data-mode') || 'standard';
                 setWgClashMode(mode, true);
@@ -691,6 +691,110 @@ if (typeof document !== 'undefined') {
 
         validateAllDnsInputsUI();
 
+        // OpenVPN Multi-Mode Credentials Persistence & UI Wiring
+        loadOvpnAuthState();
+
+        const wirePassToggle = (btnId, inputId) => {
+            const btn = getById(btnId);
+            const inp = getById(inputId);
+            if (!btn || !inp) return;
+            btn.addEventListener('click', () => {
+                const isPass = inp.type === 'password';
+                inp.type = isPass ? 'text' : 'password';
+                btn.classList.toggle('is-visible', isPass);
+                btn.setAttribute('aria-pressed', isPass ? 'true' : 'false');
+            });
+        };
+        wirePassToggle('ovpnPassToggle', 'ovpnPassword');
+        wirePassToggle('ovpnBatchPassToggle', 'ovpnBatchPassword');
+
+        document.querySelectorAll('#ovpnAuthCard .wg-seg-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const mode = btn.getAttribute('data-mode') === 'per-node' ? 'per-node' : 'all';
+                ovpnAuthMode = mode;
+                saveOvpnAuthState();
+                syncDpiVisibilityWithInput();
+                if (confInput && confInput.value.trim()) convert();
+            });
+        });
+
+        const ovpnUserInput = getById('ovpnUsername');
+        const ovpnPassInput = getById('ovpnPassword');
+        const ovpnKeepEmbeddedChk = getById('ovpnKeepEmbedded');
+        [ovpnUserInput, ovpnPassInput].forEach(el => {
+            if (!el) return;
+            el.addEventListener('input', () => {
+                saveOvpnAuthState();
+                syncDpiVisibilityWithInput();
+            });
+            el.addEventListener('change', () => {
+                saveOvpnAuthState();
+                if (confInput && confInput.value.trim()) convert();
+            });
+        });
+        if (ovpnKeepEmbeddedChk) {
+            ovpnKeepEmbeddedChk.addEventListener('change', () => {
+                ovpnKeepEmbedded = ovpnKeepEmbeddedChk.checked;
+                saveOvpnAuthState();
+                syncDpiVisibilityWithInput();
+                if (confInput && confInput.value.trim()) convert();
+            });
+        }
+
+        const ovpnBatchUser = getById('ovpnBatchUsername');
+        if (ovpnBatchUser) {
+            ovpnBatchUser.addEventListener('input', updateOvpnBatchButtonState);
+        }
+
+        const ovpnSelectAllBtn = getById('ovpnSelectAllBtn');
+        if (ovpnSelectAllBtn) {
+            ovpnSelectAllBtn.addEventListener('click', () => {
+                lastDetectedOvpnNodes.forEach((p, idx) => ovpnSelectedKeys.add(getOvpnNodeKey(p, idx)));
+                syncDpiVisibilityWithInput();
+            });
+        }
+
+        const ovpnSelectMissingBtn = getById('ovpnSelectMissingBtn');
+        if (ovpnSelectMissingBtn) {
+            ovpnSelectMissingBtn.addEventListener('click', () => {
+                ovpnSelectedKeys.clear();
+                lastDetectedOvpnNodes.forEach((p, idx) => {
+                    const eff = getEffectiveOvpnAuth(p, idx);
+                    if (eff.source === 'missing') {
+                        ovpnSelectedKeys.add(getOvpnNodeKey(p, idx));
+                    }
+                });
+                syncDpiVisibilityWithInput();
+            });
+        }
+
+        const ovpnSelectNoneBtn = getById('ovpnSelectNoneBtn');
+        if (ovpnSelectNoneBtn) {
+            ovpnSelectNoneBtn.addEventListener('click', () => {
+                ovpnSelectedKeys.clear();
+                syncDpiVisibilityWithInput();
+            });
+        }
+
+        const ovpnApplySelectedBtn = getById('ovpnApplySelectedBtn');
+        if (ovpnApplySelectedBtn) {
+            ovpnApplySelectedBtn.addEventListener('click', () => {
+                const u = (getById('ovpnBatchUsername')?.value || '').trim();
+                const pw = getById('ovpnBatchPassword')?.value || '';
+                const appliedCount = ovpnSelectedKeys.size;
+                if (!u || appliedCount === 0) return;
+                ovpnSelectedKeys.forEach(key => {
+                    ovpnNodeCredsMap[key] = { username: u, password: pw };
+                });
+                ovpnSelectedKeys.clear();
+                ovpnAuthMode = 'per-node';
+                saveOvpnAuthState();
+                syncDpiVisibilityWithInput();
+                if (confInput && confInput.value.trim()) convert();
+                showNotification(`Applied "${u}" to ${appliedCount} OpenVPN node${appliedCount > 1 ? 's' : ''}.`, 'success');
+            });
+        }
+
         // WireGuard / AmneziaWG / Wiresock IPv4 DNS Persistence & Presets
         const WG_DNS_STORAGE_KEY = 'clashGenWgDnsSettings';
         const wgDnsPreset = getById('wgDnsPreset');
@@ -982,6 +1086,316 @@ function renderWgNodesList(wgNodes) {
     });
 }
 
+const OVPN_AUTH_STORAGE_KEY = 'clashGenOvpnAuth';
+let ovpnAuthMode = 'all'; // 'all' | 'per-node'
+let ovpnKeepEmbedded = true;
+let ovpnNodeCredsMap = {};
+let ovpnSelectedKeys = new Set();
+let lastDetectedOvpnNodes = [];
+
+function getOvpnNodeKey(p, idx) {
+    return `${idx}|${p.server || ''}|${p.port || ''}|${p.proto || 'udp'}`;
+}
+
+function getDetectedOvpnNodes(raw) {
+    if (!raw || !(raw.includes('<ca>') || raw.includes('dev tun') || (raw.includes('remote ') && raw.includes('client')))) {
+        return [];
+    }
+    return parseUniversalConfigs(raw).filter(p => p.type === 'openvpn');
+}
+
+function saveOvpnAuthState() {
+    try {
+        if (typeof localStorage === 'undefined') return;
+        localStorage.setItem(OVPN_AUTH_STORAGE_KEY, JSON.stringify({
+            mode: ovpnAuthMode,
+            keepEmbedded: ovpnKeepEmbedded,
+            username: getById('ovpnUsername')?.value || '',
+            password: getById('ovpnPassword')?.value || '',
+            perNode: ovpnNodeCredsMap
+        }));
+    } catch (e) {}
+}
+
+function loadOvpnAuthState() {
+    try {
+        if (typeof localStorage === 'undefined') return;
+        const saved = localStorage.getItem(OVPN_AUTH_STORAGE_KEY);
+        if (!saved) return;
+        const parsed = JSON.parse(saved);
+        if (parsed.mode === 'per-node' || parsed.mode === 'all') ovpnAuthMode = parsed.mode;
+        if (typeof parsed.keepEmbedded === 'boolean') ovpnKeepEmbedded = parsed.keepEmbedded;
+        if (parsed.perNode && typeof parsed.perNode === 'object') ovpnNodeCredsMap = parsed.perNode;
+        const userEl = getById('ovpnUsername');
+        const passEl = getById('ovpnPassword');
+        const keepEl = getById('ovpnKeepEmbedded');
+        if (parsed.username && userEl) userEl.value = parsed.username;
+        if (parsed.password && passEl) passEl.value = parsed.password;
+        if (keepEl) keepEl.checked = ovpnKeepEmbedded;
+    } catch (e) {}
+}
+
+function getEffectiveOvpnAuth(p, idx, effectiveMode = ovpnAuthMode) {
+    const key = getOvpnNodeKey(p, idx);
+    if (effectiveMode === 'per-node') {
+        const custom = ovpnNodeCredsMap[key];
+        if (custom && custom.username) {
+            return { source: 'custom', username: custom.username, password: custom.password || '' };
+        }
+        if (p.username) {
+            return { source: 'inline', username: p.username, password: p.password || '' };
+        }
+        if (p.cert && p.key) {
+            return { source: 'cert' };
+        }
+        return { source: 'missing' };
+    }
+    const globalUser = (getById('ovpnUsername')?.value || '').trim();
+    const globalPass = getById('ovpnPassword')?.value || '';
+    if (ovpnKeepEmbedded && p.username) {
+        return { source: 'inline', username: p.username, password: p.password || '' };
+    }
+    if (globalUser) {
+        return { source: 'global', username: globalUser, password: globalPass };
+    }
+    if (p.username) {
+        return { source: 'inline', username: p.username, password: p.password || '' };
+    }
+    if (p.cert && p.key) {
+        return { source: 'cert' };
+    }
+    return { source: 'missing' };
+}
+
+function updateOvpnBatchButtonState() {
+    const btn = getById('ovpnApplySelectedBtn');
+    if (!btn) return;
+    const count = ovpnSelectedKeys.size;
+    const hasUser = Boolean((getById('ovpnBatchUsername')?.value || '').trim());
+    btn.textContent = `Apply to Selected (${count})`;
+    btn.disabled = count === 0 || !hasUser;
+}
+
+function renderOvpnAuthCard(ovpnNodes, isClash) {
+    lastDetectedOvpnNodes = ovpnNodes;
+    const ovpnCard = getById('ovpnAuthCard');
+    if (ovpnCard) {
+        ovpnCard.classList.toggle('hidden', !(isClash && ovpnNodes.length > 0));
+    }
+    const ovpnBadge = getById('ovpnCountBadge');
+    if (ovpnBadge) {
+        ovpnBadge.textContent = ovpnNodes.length ? `${ovpnNodes.length} OVPN node${ovpnNodes.length > 1 ? 's' : ''}` : '';
+    }
+    if (!isClash || ovpnNodes.length === 0) return;
+
+    const effectiveMode = (ovpnNodes.length >= 2 && ovpnAuthMode === 'per-node') ? 'per-node' : 'all';
+
+    const missingCount = ovpnNodes.reduce((acc, p, idx) => {
+        return acc + (getEffectiveOvpnAuth(p, idx, effectiveMode).source === 'missing' ? 1 : 0);
+    }, 0);
+
+    const statusBadge = getById('ovpnStatusBadge');
+    if (statusBadge) {
+        statusBadge.classList.remove('hidden', 'is-ready', 'is-missing');
+        if (missingCount === 0) {
+            statusBadge.textContent = 'Ready ✓';
+            statusBadge.classList.add('is-ready');
+        } else {
+            statusBadge.textContent = `${missingCount} missing`;
+            statusBadge.classList.add('is-missing');
+        }
+    }
+
+    const modeTabs = getById('ovpnModeTabs');
+    if (modeTabs) {
+        modeTabs.classList.toggle('hidden', ovpnNodes.length < 2);
+    }
+    ['ovpnModeAllBtn', 'ovpnModePerNodeBtn'].forEach(id => {
+        const b = getById(id);
+        if (!b) return;
+        b.classList.toggle('active', b.getAttribute('data-mode') === effectiveMode);
+    });
+
+    const allPanel = getById('ovpnAllModePanel');
+    const perNodePanel = getById('ovpnPerNodePanel');
+    if (allPanel) allPanel.classList.toggle('hidden', effectiveMode !== 'all');
+    if (perNodePanel) perNodePanel.classList.toggle('hidden', effectiveMode !== 'per-node');
+
+    const hintEl = getById('ovpnModeHint');
+    if (hintEl) {
+        hintEl.textContent = effectiveMode === 'per-node'
+            ? 'Select one or more nodes below, enter credentials above, and click Apply to Selected.'
+            : 'Applied to OpenVPN configs that do not embed <auth-user-pass> (required by Clash unless cert+key are present).';
+    }
+
+    if (effectiveMode !== 'per-node') return;
+
+    const validKeys = new Set(ovpnNodes.map((p, idx) => getOvpnNodeKey(p, idx)));
+    ovpnSelectedKeys = new Set([...ovpnSelectedKeys].filter(k => validKeys.has(k)));
+
+    renderOvpnAccountChips(ovpnNodes);
+
+    const listEl = getById('ovpnNodesList');
+    if (!listEl) return;
+    listEl.innerHTML = '';
+
+    ovpnNodes.forEach((p, idx) => {
+        const key = getOvpnNodeKey(p, idx);
+        const isSelected = ovpnSelectedKeys.has(key);
+        const eff = getEffectiveOvpnAuth(p, idx, 'per-node');
+        const displayName = detectCountryAndName(p.name, `${p.server}:${p.port}`);
+
+        const row = document.createElement('div');
+        row.className = `wg-node-row ovpn-node-row${isSelected ? ' is-selected' : ''}`;
+
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.className = 'ovpn-node-check';
+        chk.checked = isSelected;
+        chk.setAttribute('aria-label', `Select ${displayName}`);
+
+        const info = document.createElement('div');
+        info.className = 'wg-node-info';
+
+        const nameEl = document.createElement('span');
+        nameEl.className = 'wg-node-name';
+        nameEl.textContent = displayName;
+
+        const epEl = document.createElement('span');
+        epEl.className = 'wg-node-endpoint';
+        epEl.textContent = `${p.server}:${p.port} (${(p.proto || 'udp').toUpperCase()})`;
+
+        info.appendChild(nameEl);
+        info.appendChild(epEl);
+
+        const actions = document.createElement('div');
+        actions.className = 'ovpn-node-actions';
+
+        const pill = document.createElement('span');
+        pill.className = 'ovpn-node-pill';
+        if (eff.source === 'custom') {
+            pill.classList.add('is-custom');
+            pill.textContent = eff.username;
+            pill.title = `Custom account: ${eff.username}`;
+        } else if (eff.source === 'inline') {
+            pill.classList.add('is-inline');
+            pill.textContent = 'Inline';
+            pill.title = `Embedded in file: ${eff.username}`;
+        } else if (eff.source === 'cert') {
+            pill.classList.add('is-inline');
+            pill.textContent = 'Cert+Key';
+        } else {
+            pill.classList.add('is-missing');
+            pill.textContent = 'Missing';
+        }
+        actions.appendChild(pill);
+
+        if (eff.source === 'custom') {
+            const clearBtn = document.createElement('button');
+            clearBtn.type = 'button';
+            clearBtn.className = 'ovpn-node-clear';
+            clearBtn.textContent = '×';
+            clearBtn.title = 'Remove custom credentials for this node';
+            clearBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                delete ovpnNodeCredsMap[key];
+                saveOvpnAuthState();
+                syncDpiVisibilityWithInput();
+                if (getById('confInput')?.value.trim()) convert();
+            });
+            actions.appendChild(clearBtn);
+        }
+
+        const toggleSelection = (checked) => {
+            if (checked) ovpnSelectedKeys.add(key);
+            else ovpnSelectedKeys.delete(key);
+            row.classList.toggle('is-selected', checked);
+            chk.checked = checked;
+            updateOvpnBatchButtonState();
+        };
+
+        chk.addEventListener('click', (e) => e.stopPropagation());
+        chk.addEventListener('change', () => toggleSelection(chk.checked));
+        row.addEventListener('click', () => toggleSelection(!ovpnSelectedKeys.has(key)));
+
+        row.appendChild(chk);
+        row.appendChild(info);
+        row.appendChild(actions);
+        listEl.appendChild(row);
+    });
+
+    updateOvpnBatchButtonState();
+}
+
+function renderOvpnAccountChips(ovpnNodes) {
+    const chipsEl = getById('ovpnAccountChips');
+    if (!chipsEl) return;
+
+    const groups = new Map();
+    ovpnNodes.forEach((p, idx) => {
+        const key = getOvpnNodeKey(p, idx);
+        const cred = ovpnNodeCredsMap[key];
+        if (!cred || !cred.username) return;
+        const sig = `${cred.username}\0${cred.password || ''}`;
+        if (!groups.has(sig)) {
+            groups.set(sig, { username: cred.username, password: cred.password || '', keys: [] });
+        }
+        groups.get(sig).keys.push(key);
+    });
+
+    chipsEl.innerHTML = '';
+    if (groups.size === 0) {
+        chipsEl.classList.add('hidden');
+        return;
+    }
+
+    chipsEl.classList.remove('hidden');
+    const curUser = (getById('ovpnBatchUsername')?.value || '').trim();
+    const curPass = getById('ovpnBatchPassword')?.value || '';
+
+    groups.forEach((grp) => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        const isActive = curUser === grp.username && curPass === grp.password;
+        chip.className = `ovpn-account-chip${isActive ? ' active' : ''}`;
+        chip.title = `Click to load "${grp.username}" into editor (${grp.keys.length} node${grp.keys.length > 1 ? 's' : ''})`;
+
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'ovpn-chip-name';
+        nameSpan.textContent = grp.username;
+
+        const countSpan = document.createElement('span');
+        countSpan.className = 'ovpn-chip-count';
+        countSpan.textContent = String(grp.keys.length);
+
+        const removeSpan = document.createElement('span');
+        removeSpan.className = 'ovpn-chip-remove';
+        removeSpan.textContent = '×';
+        removeSpan.title = `Remove "${grp.username}" from all ${grp.keys.length} node${grp.keys.length > 1 ? 's' : ''}`;
+        removeSpan.addEventListener('click', (e) => {
+            e.stopPropagation();
+            grp.keys.forEach(k => delete ovpnNodeCredsMap[k]);
+            saveOvpnAuthState();
+            syncDpiVisibilityWithInput();
+            if (getById('confInput')?.value.trim()) convert();
+        });
+
+        chip.addEventListener('click', () => {
+            const uEl = getById('ovpnBatchUsername');
+            const pEl = getById('ovpnBatchPassword');
+            if (uEl) uEl.value = grp.username;
+            if (pEl) pEl.value = grp.password;
+            updateOvpnBatchButtonState();
+            renderOvpnAccountChips(lastDetectedOvpnNodes);
+        });
+
+        chip.appendChild(nameSpan);
+        chip.appendChild(countSpan);
+        chip.appendChild(removeSpan);
+        chipsEl.appendChild(chip);
+    });
+}
+
 function syncDpiVisibilityWithInput() {
     const raw = (getById('confInput')?.value || '').trim();
     const wgNodes = getDetectedWireGuardNodes(raw);
@@ -1088,6 +1502,10 @@ function syncDpiVisibilityWithInput() {
 
     updateDpiSummaryBadge(anyAmneziaActive);
     setDpiAccordionOpen(!isClash || (hasWireGuard && anyAmneziaActive));
+
+    const ovpnNodes = getDetectedOvpnNodes(raw);
+    renderOvpnAuthCard(ovpnNodes, isClash);
+
     syncSublinkVisibility(raw);
 }
 
@@ -1556,23 +1974,46 @@ function base64DecodeUnicode(str) {
 function parseOpenVpnConfigs(rawText) {
     if (!rawText || !rawText.trim()) return [];
 
-    // Split on multiple configs if separated by clear markers or multiple <ca> blocks
+    // Split on multiple configs using file markers (# === ... ===) or new `client` blocks after a complete config
     const chunks = [];
-    const caCount = (rawText.match(/<ca>/gi) || []).length;
-    if (caCount > 1) {
-        const parts = rawText.split(/(?=[#;]|<ca>)/i);
-        let curr = '';
-        for (const p of parts) {
-            if (p.includes('<ca>') && curr.includes('<ca>')) {
-                if (curr.trim()) chunks.push(curr);
-                curr = p;
-            } else {
-                curr += p;
+    const rawLines = rawText.replace(/\r\n/g, '\n').split('\n');
+    let currLines = [];
+    let hasRemote = false;
+    let hasCaOrCert = false;
+    let inXmlTag = null;
+
+    for (const line of rawLines) {
+        const trimmed = line.trim();
+        if (inXmlTag) {
+            currLines.push(line);
+            if (trimmed.toLowerCase() === `</${inXmlTag}>`) {
+                inXmlTag = null;
             }
+            continue;
         }
-        if (curr.trim()) chunks.push(curr);
-    } else {
-        chunks.push(rawText);
+        const openMatch = trimmed.match(/^<([a-z0-9-]+)>$/i);
+        if (openMatch) {
+            const tag = openMatch[1].toLowerCase();
+            if (tag === 'ca' || tag === 'cert') hasCaOrCert = true;
+            inXmlTag = tag;
+            currLines.push(line);
+            continue;
+        }
+        const isFileMarker = /^#\s*===\s*.+?\s*===\s*$/.test(trimmed);
+        const isClientStart = /^client$/i.test(trimmed);
+        if (hasRemote && (isFileMarker || (isClientStart && hasCaOrCert))) {
+            chunks.push(currLines.join('\n'));
+            currLines = [line];
+            hasRemote = false;
+            hasCaOrCert = false;
+            continue;
+        }
+        if (/^remote\s+/i.test(trimmed)) hasRemote = true;
+        if (/^ca\s+/i.test(trimmed)) hasCaOrCert = true;
+        currLines.push(line);
+    }
+    if (currLines.some(l => l.trim())) {
+        chunks.push(currLines.join('\n'));
     }
 
     const configs = [];
@@ -3727,6 +4168,9 @@ function convert() {
 
     const nameCountMap = {};
     let wgIndex = 0;
+    let ovpnIndex = 0;
+    const totalOvpnCount = rawProxies.filter(item => item.type === 'openvpn').length;
+    const effectiveOvpnMode = (totalOvpnCount >= 2 && ovpnAuthMode === 'per-node') ? 'per-node' : 'all';
 
     const proxies = rawProxies.map((p, idx) => {
         let baseName = detectCountryAndName(p.name, `${p.server}:${p.port}`);
@@ -3759,10 +4203,21 @@ function convert() {
             if (!isNaN(customMtuVal) && customMtuVal > 0) {
                 p.mtu = customMtuVal;
             }
+            const effAuth = getEffectiveOvpnAuth(p, ovpnIndex, effectiveOvpnMode);
+            if (effAuth.source === 'custom' || effAuth.source === 'global') {
+                p.username = effAuth.username;
+                p.password = effAuth.password;
+            }
+            ovpnIndex++;
         }
 
         return p;
     });
+
+    const missingOvpnAuth = proxies.some(p => p.type === 'openvpn' && !p.username && !(p.cert && p.key));
+    if (selectedFormat === 'clash' && missingOvpnAuth) {
+        showNotification('OpenVPN requires Username/Password (enter in OpenVPN Credentials card) or cert+key.', 'warning');
+    }
 
     // Generate output based on selected format
     if (selectedFormat === 'clash') {

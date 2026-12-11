@@ -2553,6 +2553,8 @@ def main():
     parser.add_argument("--direct-dns", default="system", help="Direct DNS server for domestic Iranian traffic")
     parser.add_argument("--bypass", action="append", default=[], help="Custom IP, CIDR, domain, or URL to route DIRECT (repeatable)")
     parser.add_argument("--awg-profile", choices=['auto', 'light', 'heavy', 'v2', 'v3'], default="auto", help="AmneziaWG DPI profile for WireGuard nodes (default: auto)")
+    parser.add_argument("--ovpn-user", default="", help="Fallback OpenVPN username if not embedded in .ovpn")
+    parser.add_argument("--ovpn-pass", default="", help="Fallback OpenVPN password if not embedded in .ovpn")
 
     args = parser.parse_args()
 
@@ -2575,6 +2577,14 @@ def main():
     all_proxies = []
     for c in contents:
         all_proxies.extend(parse_universal_content(c))
+
+    if args.ovpn_user or args.ovpn_pass:
+        for p in all_proxies:
+            if p.get('type') == 'openvpn':
+                if not p.get('username') and args.ovpn_user:
+                    p['username'] = args.ovpn_user
+                if not p.get('password') and args.ovpn_pass:
+                    p['password'] = args.ovpn_pass
 
     awg_presets = {
         'light': {'jc': 3, 'jmin': 1, 'jmax': 3, 's1': 0, 's2': 0, 'h1': 1, 'h2': 2, 'h3': 3, 'h4': 4, 'i1': DEFAULT_I1},

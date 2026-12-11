@@ -2695,3 +2695,334 @@ label:has(.format-disabled) {
     padding-top: 0.75rem;
     border-top: 1px solid var(--border);
 }
+
+/* OpenVPN Multi-Mode Credentials UI */
+.ovpn-header-badges {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+}
+
+.ovpn-status-pill {
+    font-size: 0.68rem;
+    font-weight: 600;
+    padding: 0.12rem 0.5rem;
+    border-radius: 999px;
+    white-space: nowrap;
+    letter-spacing: normal;
+    text-transform: none;
+}
+
+.ovpn-status-pill.is-ready {
+    color: #34d399;
+    background: rgba(52, 211, 153, 0.12);
+    border: 1px solid rgba(52, 211, 153, 0.3);
+}
+
+.ovpn-status-pill.is-missing {
+    color: #fbbf24;
+    background: rgba(251, 191, 36, 0.12);
+    border: 1px solid rgba(251, 191, 36, 0.32);
+}
+
+.ovpn-pass-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 100%;
+}
+
+.ovpn-pass-wrap .modern-input {
+    padding-right: 2.35rem !important;
+}
+
+.ovpn-pass-toggle {
+    position: absolute;
+    right: 0.4rem;
+    top: 50%;
+    transform: translateY(-50%);
+    width: auto !important;
+    height: 28px;
+    margin: 0 !important;
+    padding: 0 0.35rem !important;
+    border: none !important;
+    background: transparent !important;
+    color: var(--text-secondary);
+    cursor: pointer;
+    box-shadow: none !important;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 6px;
+    transition: color 0.15s ease, background 0.15s ease;
+}
+
+.ovpn-pass-toggle:hover {
+    color: var(--primary);
+    background: rgba(83, 234, 253, 0.1) !important;
+}
+
+.ovpn-pass-toggle.is-visible {
+    color: var(--primary);
+}
+
+.ovpn-keep-inline-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    margin-top: 0.6rem;
+    font-size: 0.76rem;
+    color: var(--text-secondary);
+    cursor: pointer;
+    user-select: none;
+}
+
+.ovpn-keep-inline-label input[type="checkbox"] {
+    accent-color: var(--primary);
+    width: 14px;
+    height: 14px;
+    cursor: pointer;
+}
+
+.ovpn-keep-inline-label code {
+    font-size: 0.72rem;
+    color: var(--primary);
+    background: rgba(83, 234, 253, 0.08);
+    padding: 0.05rem 0.28rem;
+    border-radius: 4px;
+}
+
+.ovpn-batch-box {
+    padding: 0.65rem 0.7rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm, 8px);
+    background: rgba(255, 255, 255, 0.025);
+    margin-bottom: 0.65rem;
+}
+
+[data-theme="light"] .ovpn-batch-box {
+    background: rgba(0, 0, 0, 0.02);
+}
+
+.ovpn-batch-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0.45rem;
+}
+
+.ovpn-batch-grid .modern-input {
+    width: 100%;
+    min-width: 0;
+    font-size: 0.78rem;
+    padding: 0.45rem 0.65rem;
+}
+
+@media (max-width: 520px) {
+    .ovpn-batch-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.ovpn-batch-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-top: 0.55rem;
+    flex-wrap: wrap;
+}
+
+.ovpn-quick-select {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.32rem;
+    flex-wrap: wrap;
+}
+
+.ovpn-apply-btn {
+    width: auto !important;
+    margin: 0 !important;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.36rem 0.85rem !important;
+    border-radius: var(--radius-sm, 8px) !important;
+    border: 1px solid var(--primary) !important;
+    background: rgba(83, 234, 253, 0.16) !important;
+    color: var(--primary) !important;
+    font-family: inherit;
+    font-size: 0.74rem !important;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    box-shadow: none !important;
+    transition: all 0.18s ease;
+}
+
+.ovpn-apply-btn:hover:not(:disabled) {
+    background: rgba(83, 234, 253, 0.28) !important;
+    box-shadow: 0 0 10px rgba(83, 234, 253, 0.18) !important;
+}
+
+.ovpn-apply-btn:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+}
+
+.ovpn-node-row {
+    cursor: pointer;
+    gap: 0.55rem;
+}
+
+.ovpn-node-row.is-selected {
+    border-color: rgba(83, 234, 253, 0.45);
+    background: rgba(83, 234, 253, 0.06);
+}
+
+.ovpn-node-check {
+    accent-color: var(--primary);
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+    cursor: pointer;
+    margin: 0;
+}
+
+.ovpn-node-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.32rem;
+    flex-shrink: 0;
+}
+
+.ovpn-node-pill {
+    display: inline-flex;
+    align-items: center;
+    max-width: 118px;
+    padding: 0.22rem 0.58rem;
+    border-radius: 999px;
+    font-size: 0.69rem;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border: 1px solid var(--border-strong);
+    color: var(--text-secondary);
+}
+
+.ovpn-node-pill.is-custom {
+    border-color: rgba(83, 234, 253, 0.45);
+    color: var(--primary);
+    background: rgba(83, 234, 253, 0.1);
+}
+
+.ovpn-node-pill.is-inline {
+    border-color: rgba(52, 211, 153, 0.35);
+    color: #34d399;
+    background: rgba(52, 211, 153, 0.1);
+}
+
+.ovpn-node-pill.is-missing {
+    border-color: rgba(251, 191, 36, 0.38);
+    color: #fbbf24;
+    background: rgba(251, 191, 36, 0.1);
+}
+
+.ovpn-node-clear {
+    width: 22px !important;
+    height: 22px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border-radius: 999px !important;
+    border: 1px solid var(--border-strong) !important;
+    background: transparent !important;
+    color: var(--text-secondary) !important;
+    font-size: 0.85rem;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: none !important;
+    transition: all 0.15s ease;
+}
+
+.ovpn-node-clear:hover {
+    border-color: #f87171 !important;
+    color: #f87171 !important;
+    background: rgba(248, 113, 113, 0.12) !important;
+}
+
+.ovpn-account-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    margin-top: 0.6rem;
+    padding-top: 0.55rem;
+    border-top: 1px dashed var(--border);
+}
+
+.ovpn-account-chip {
+    width: auto !important;
+    margin: 0 !important;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.22rem 0.52rem !important;
+    border-radius: 999px !important;
+    border: 1px solid rgba(83, 234, 253, 0.35) !important;
+    background: rgba(83, 234, 253, 0.08) !important;
+    color: var(--text) !important;
+    font-family: inherit;
+    font-size: 0.71rem !important;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    box-shadow: none !important;
+    transition: all 0.15s ease;
+}
+
+.ovpn-account-chip:hover {
+    border-color: var(--primary) !important;
+    background: rgba(83, 234, 253, 0.16) !important;
+}
+
+.ovpn-account-chip.active {
+    border-color: var(--primary) !important;
+    background: rgba(83, 234, 253, 0.22) !important;
+    color: var(--primary) !important;
+}
+
+.ovpn-chip-name {
+    max-width: 110px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ovpn-chip-count {
+    font-size: 0.66rem;
+    padding: 0.02rem 0.35rem;
+    border-radius: 999px;
+    background: rgba(83, 234, 253, 0.18);
+    color: var(--primary);
+}
+
+.ovpn-chip-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 15px;
+    height: 15px;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    line-height: 1;
+    color: var(--text-secondary);
+    transition: all 0.15s ease;
+}
+
+.ovpn-chip-remove:hover {
+    color: #f87171;
+    background: rgba(248, 113, 113, 0.18);
+}
