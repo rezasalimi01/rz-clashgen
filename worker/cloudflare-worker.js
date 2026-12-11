@@ -87,7 +87,7 @@ function maybeDecodeSubscriptionBody(rawBody) {
   if (!trimmed) return '';
   // Already plain-text URI links, JSON, Clash YAML, WireGuard, or OpenVPN
   if (
-    /^(vless|vmess|trojan|ss|hysteria2|hy2|tuic):\/\//im.test(trimmed) ||
+    /^(vless|vmess|trojan|ss|hysteria2|hy2|tuic|wireguard|masque|socks[45]?|anytls):\/\//im.test(trimmed) ||
     trimmed.startsWith('{') ||
     trimmed.startsWith('[') ||
     trimmed.includes('proxies:') ||
@@ -98,7 +98,7 @@ function maybeDecodeSubscriptionBody(rawBody) {
   }
   // Try decoding Base64 subscription payload
   const decoded = decodeBase64Utf8(trimmed);
-  if (decoded && /(vless|vmess|trojan|ss|hysteria2|hy2|tuic):\/\//i.test(decoded)) {
+  if (decoded && /(vless|vmess|trojan|ss|hysteria2|hy2|tuic|wireguard|masque|socks[45]?|anytls):\/\//i.test(decoded)) {
     return decoded;
   }
   return trimmed;
@@ -181,9 +181,39 @@ function buildXhttpOpts({ path, host, mode, xPaddingBytes }, extraObj, fallbackH
   };
   const rawMode = (mode || extra.mode || '').toLowerCase();
   if (rawMode && rawMode !== 'auto') opts.mode = rawMode;
+  if (extra.headers && typeof extra.headers === 'object' && Object.keys(extra.headers).length) opts.headers = extra.headers;
+  if (extra.noGRPCHeader !== undefined || extra['no-grpc-header'] !== undefined) {
+    opts.noGrpcHeader = Boolean(extra.noGRPCHeader ?? extra['no-grpc-header']);
+  }
 
   const pad = xPaddingBytes || extra.xPaddingBytes || extra.x_padding_bytes || extra['x-padding-bytes'] || '';
   if (pad) opts.xPaddingBytes = pad;
+
+  const strFields = [
+    ['xPaddingObfsMode', ['xPaddingObfsMode', 'x-padding-obfs-mode'], true],
+    ['xPaddingKey', ['xPaddingKey', 'x-padding-key'], false],
+    ['xPaddingHeader', ['xPaddingHeader', 'x-padding-header'], false],
+    ['xPaddingPlacement', ['xPaddingPlacement', 'x-padding-placement'], false],
+    ['xPaddingMethod', ['xPaddingMethod', 'x-padding-method'], false],
+    ['uplinkHttpMethod', ['uplinkHTTPMethod', 'uplinkHttpMethod', 'uplink-http-method'], false],
+    ['sessionPlacement', ['sessionPlacement', 'session-placement'], false],
+    ['sessionKey', ['sessionKey', 'session-key'], false],
+    ['seqPlacement', ['seqPlacement', 'seq-placement'], false],
+    ['seqKey', ['seqKey', 'seq-key'], false],
+    ['uplinkDataPlacement', ['uplinkDataPlacement', 'uplink-data-placement'], false],
+    ['uplinkDataKey', ['uplinkDataKey', 'uplink-data-key'], false]
+  ];
+  for (const [prop, aliases, isBool] of strFields) {
+    for (const a of aliases) {
+      if (extra[a] !== undefined && extra[a] !== '') {
+        opts[prop] = isBool ? Boolean(extra[a]) : String(extra[a]);
+        break;
+      }
+    }
+  }
+
+  const uplinkChunkSize = extra.uplinkChunkSize ?? extra['uplink-chunk-size'];
+  if (uplinkChunkSize !== undefined && uplinkChunkSize !== '') opts.uplinkChunkSize = Number(uplinkChunkSize);
 
   const minInterval = extra.scMinPostsIntervalMs ?? extra['sc-min-posts-interval-ms'];
   if (minInterval !== undefined && minInterval !== '') opts.scMinPostsIntervalMs = Number(minInterval);
@@ -205,7 +235,27 @@ function serializeXhttpOpts(xo) {
   if (xo.path) out += `\n      path: "${xo.path}"`;
   if (xo.host) out += `\n      host: "${xo.host}"`;
   if (xo.mode) out += `\n      mode: ${xo.mode}`;
+  if (xo.headers && Object.keys(xo.headers).length) {
+    out += `\n      headers:`;
+    for (const [hk, hv] of Object.entries(xo.headers)) {
+      out += `\n        ${hk}: "${hv}"`;
+    }
+  }
+  if (xo.noGrpcHeader !== undefined) out += `\n      no-grpc-header: ${xo.noGrpcHeader}`;
   if (xo.xPaddingBytes) out += `\n      x-padding-bytes: "${xo.xPaddingBytes}"`;
+  if (xo.xPaddingObfsMode !== undefined) out += `\n      x-padding-obfs-mode: ${xo.xPaddingObfsMode}`;
+  if (xo.xPaddingKey) out += `\n      x-padding-key: "${xo.xPaddingKey}"`;
+  if (xo.xPaddingHeader) out += `\n      x-padding-header: "${xo.xPaddingHeader}"`;
+  if (xo.xPaddingPlacement) out += `\n      x-padding-placement: ${xo.xPaddingPlacement}`;
+  if (xo.xPaddingMethod) out += `\n      x-padding-method: ${xo.xPaddingMethod}`;
+  if (xo.uplinkHttpMethod) out += `\n      uplink-http-method: ${xo.uplinkHttpMethod}`;
+  if (xo.sessionPlacement) out += `\n      session-placement: ${xo.sessionPlacement}`;
+  if (xo.sessionKey) out += `\n      session-key: "${xo.sessionKey}"`;
+  if (xo.seqPlacement) out += `\n      seq-placement: ${xo.seqPlacement}`;
+  if (xo.seqKey) out += `\n      seq-key: "${xo.seqKey}"`;
+  if (xo.uplinkDataPlacement) out += `\n      uplink-data-placement: ${xo.uplinkDataPlacement}`;
+  if (xo.uplinkDataKey) out += `\n      uplink-data-key: "${xo.uplinkDataKey}"`;
+  if (xo.uplinkChunkSize !== undefined) out += `\n      uplink-chunk-size: ${xo.uplinkChunkSize}`;
   if (xo.scMaxEachPostBytes !== undefined) out += `\n      sc-max-each-post-bytes: ${xo.scMaxEachPostBytes}`;
   if (xo.scMinPostsIntervalMs !== undefined) out += `\n      sc-min-posts-interval-ms: ${xo.scMinPostsIntervalMs}`;
 
@@ -376,8 +426,88 @@ function parseVlessLink(link) {
   }
 }
 
+function parseVmessStdLink(link) {
+  try {
+    const u = new URL(link);
+    const uuid = decodeURIComponent(u.username);
+    const server = u.hostname;
+    const port = parseInt(u.port, 10) || 443;
+    if (!server || !uuid) return null;
+    const hash = u.hash ? decodeURIComponent(u.hash.slice(1)) : '';
+    const params = u.searchParams;
+    const rawNet = (params.get('type') || params.get('network') || 'tcp').toLowerCase();
+    const net = rawNet === 'splithttp' ? 'xhttp' : rawNet;
+    const security = (params.get('security') || 'none').toLowerCase();
+    const host = params.get('host') || '';
+    const sni = params.get('sni') || params.get('peer') || '';
+    const fp = params.get('fp') || '';
+    const path = params.get('path') || '';
+    const serviceName = params.get('serviceName') || params.get('service_name') || '';
+    const alpn = params.get('alpn');
+    const pinSha256 = params.get('pinSHA256') || params.get('pcs') || '';
+    const nameCertVerify = params.get('vcn') || '';
+    const echConfig = params.get('ech') || '';
+
+    const proxy = {
+      type: 'vmess',
+      name: hash || `VMess ${server}:${port}`,
+      server,
+      port,
+      uuid,
+      alterId: parseInt(params.get('aid') || '0', 10) || 0,
+      cipher: params.get('encryption') || params.get('scy') || 'auto',
+      udp: true
+    };
+    if (security === 'tls') {
+      proxy.tls = true;
+      proxy.servername = sni || host || server;
+      if (fp) proxy.clientFingerprint = fp;
+      if (pinSha256) proxy.fingerprint = pinSha256;
+      if (nameCertVerify) proxy.nameCertVerify = nameCertVerify;
+      if (echConfig) proxy.echOpts = { enable: true, config: echConfig };
+    }
+    if (alpn) proxy.alpn = alpn.split(',').map(s => s.trim()).filter(Boolean);
+    if (params.get('allowInsecure') === '1' || params.get('insecure') === '1') proxy.skipCertVerify = true;
+    if (net === 'ws' || net === 'httpupgrade') {
+      proxy.network = 'ws';
+      proxy.wsOpts = { path: path || '/' };
+      if (net === 'httpupgrade') proxy.wsOpts.v2rayHttpUpgrade = true;
+      if (host) proxy.wsOpts.headers = { Host: host };
+    } else if (net === 'grpc') {
+      proxy.network = 'grpc';
+      if (serviceName || path) proxy.grpcOpts = { grpcServiceName: serviceName || path };
+    } else if (net === 'xhttp') {
+      proxy.network = 'xhttp';
+      let extraObj = {};
+      const extraRaw = params.get('extra');
+      if (extraRaw) {
+        try { extraObj = JSON.parse(decodeURIComponent(extraRaw)); } catch (e) { try { extraObj = JSON.parse(extraRaw); } catch (e2) {} }
+      }
+      proxy.xhttpOpts = buildXhttpOpts({
+        path, host, mode: params.get('mode') || '',
+        xPaddingBytes: params.get('xPaddingBytes') || params.get('x_padding_bytes') || ''
+      }, extraObj, server);
+    } else if (net === 'h2') {
+      proxy.network = 'h2';
+      proxy.h2Opts = { path: path || '/' };
+      if (host) proxy.h2Opts.host = [host];
+    } else if (net === 'http') {
+      proxy.network = 'http';
+      proxy.httpOpts = { path: [path || '/'] };
+      if (host) proxy.httpOpts.headers = { Host: [host] };
+    }
+    const pktEnc = params.get('packetEncoding') || params.get('packet_encoding') || '';
+    if (pktEnc) proxy.packetEncoding = pktEnc;
+    return proxy;
+  } catch (e) { return null; }
+}
+
 function parseVmessLink(link) {
   try {
+    if (link.includes('?') && (link.includes('&') || link.includes('@'))) {
+      const std = parseVmessStdLink(link);
+      if (std) return std;
+    }
     const b64 = link.replace(/^vmess:\/\//i, '').trim();
     const jsonStr = decodeBase64Utf8(b64);
     if (!jsonStr) return null;
@@ -408,7 +538,14 @@ function parseVmessLink(link) {
       proxy.tls = true;
       proxy.servername = data.sni || data.host || server;
       if (data.fp) proxy.clientFingerprint = data.fp;
-      if (data.alpn) proxy.alpn = Array.isArray(data.alpn) ? data.alpn : String(data.alpn).split(',').map(s => s.trim());
+      if (data.alpn) proxy.alpn = Array.isArray(data.alpn) ? data.alpn : String(data.alpn).split(',').map(s => s.trim()).filter(Boolean);
+      const certFp = data.pcs || data.pinSHA256 || '';
+      if (certFp) proxy.fingerprint = certFp;
+      if (data.vcn) proxy.nameCertVerify = data.vcn;
+      if (data.ech) proxy.echOpts = { enable: true, config: data.ech };
+    }
+    if (data.insecure === '1' || data.insecure === 1 || data.insecure === true || data.allowInsecure === '1' || data.allowInsecure === true) {
+      proxy.skipCertVerify = true;
     }
 
     if (net === 'ws' || net === 'httpupgrade') {
@@ -615,9 +752,28 @@ function parseHysteria2Link(link) {
     const obfs = params.get('obfs') || '';
     const obfsPassword = params.get('obfs-password') || params.get('obfs_password') || '';
     const insecure = params.get('insecure') === '1' || params.get('allowInsecure') === '1';
+    const mport = params.get('mport') || '';
+    const pinSha256 = params.get('pinSHA256') || params.get('pcs') || '';
+    const nameCertVerify = params.get('vcn') || '';
+    const echConfig = params.get('ech') || '';
+    const alpn = params.get('alpn') || '';
+    const minPkt = params.get('minPacketSize') || params.get('obfs-min-packet-size') || '';
+    const maxPkt = params.get('maxPacketSize') || params.get('obfs-max-packet-size') || '';
+
+    if (mport) proxy.ports = mport;
     if (sni) proxy.sni = sni;
-    if (obfs) proxy.obfs = obfs;
-    if (obfsPassword) proxy.obfsPassword = obfsPassword;
+    if (alpn) proxy.alpn = alpn.split(',').map(s => s.trim()).filter(Boolean);
+    if (pinSha256) proxy.fingerprint = pinSha256;
+    if (nameCertVerify) proxy.nameCertVerify = nameCertVerify;
+    if (echConfig) proxy.echOpts = { enable: true, config: echConfig };
+    if (obfs && obfs.toLowerCase() !== 'none') {
+      proxy.obfs = obfs;
+      if (obfsPassword) proxy.obfsPassword = obfsPassword;
+      if (obfs.toLowerCase() === 'gecko') {
+        if (minPkt) proxy.obfsMinPacketSize = parseInt(minPkt, 10);
+        if (maxPkt) proxy.obfsMaxPacketSize = parseInt(maxPkt, 10);
+      }
+    }
     if (insecure) proxy.skipCertVerify = true;
     return proxy;
   } catch (e) {
@@ -650,6 +806,132 @@ function parseTuicLink(link) {
   } catch (e) {
     return null;
   }
+}
+
+function parseWireguardLink(link) {
+  try {
+    const u = new URL(link);
+    const privateKey = decodeURIComponent(u.username || '');
+    const server = u.hostname;
+    const port = parseInt(u.port, 10) || 51820;
+    const hash = u.hash ? decodeURIComponent(u.hash.slice(1)) : '';
+    const params = u.searchParams;
+    const publicKey = params.get('publickey') || params.get('public_key') || '';
+    if (!server || !privateKey || !publicKey) return null;
+    const rawAddr = params.get('address') || '10.0.0.2/32';
+    const clientIp = rawAddr.split(',').map(s => s.trim()).find(s => !s.includes(':'))?.split('/')[0].trim() || '10.0.0.2';
+    const presharedKey = params.get('presharedkey') || params.get('pre_shared_key') || null;
+    const mtu = parseInt(params.get('mtu') || '1420', 10) || 1420;
+    const reservedRaw = params.get('reserved') || '';
+    let reserved;
+    if (reservedRaw && reservedRaw !== '0,0,0') {
+      const parts = reservedRaw.split(',').map(s => Number(s.trim()));
+      reserved = parts.length === 3 && parts.every(n => Number.isInteger(n) && n >= 0 && n <= 255) ? parts : reservedRaw;
+    }
+    return {
+      type: 'wireguard',
+      name: hash || `WireGuard ${server}:${port}`,
+      server,
+      port,
+      ip: clientIp,
+      privateKey,
+      publicKey,
+      presharedKey,
+      allowedIps: ['0.0.0.0/0'],
+      mtu,
+      reserved
+    };
+  } catch (e) { return null; }
+}
+
+function parseMasqueLink(link) {
+  try {
+    const u = new URL(link);
+    const privateKey = decodeURIComponent(u.username || '');
+    const server = u.hostname;
+    const port = parseInt(u.port, 10) || 443;
+    const hash = u.hash ? decodeURIComponent(u.hash.slice(1)) : '';
+    const params = u.searchParams;
+    const publicKey = params.get('publickey') || params.get('public_key') || '';
+    if (!server || !privateKey || !publicKey) return null;
+    const rawAddrs = (params.get('address') || '').split(',').map(s => s.trim()).filter(Boolean);
+    const ipv4 = rawAddrs.find(a => !a.includes(':')) || '';
+    const ipv6 = rawAddrs.find(a => a.includes(':')) || '';
+    const alpn = (params.get('alpn') || 'h3').trim().toLowerCase();
+    const network = alpn === 'h2' ? 'h2' : 'h3';
+    const sni = params.get('sni') || '';
+    const mtu = parseInt(params.get('mtu') || '', 10) || undefined;
+    const dnsRaw = params.get('dns') || '';
+    const dns = dnsRaw ? dnsRaw.split(',').map(s => s.trim()).filter(Boolean) : undefined;
+    const skipCertVerify = params.get('insecure') === '1' || params.get('allowInsecure') === '1';
+    return {
+      type: 'masque',
+      name: hash || `MASQUE ${server}:${port}`,
+      server,
+      port,
+      privateKey,
+      publicKey,
+      ip: ipv4 || undefined,
+      ipv6: ipv6 || undefined,
+      network,
+      sni: sni || undefined,
+      mtu,
+      dns,
+      skipCertVerify: skipCertVerify || undefined,
+      udp: true
+    };
+  } catch (e) { return null; }
+}
+
+function parseSocksLink(link) {
+  try {
+    const normalized = link.replace(/^socks[45]?:\/\//i, 'socks://');
+    const u = new URL(normalized);
+    const server = u.hostname;
+    const port = parseInt(u.port, 10) || 1080;
+    if (!server) return null;
+    const hash = u.hash ? decodeURIComponent(u.hash.slice(1)) : '';
+    let username = '';
+    let password = '';
+    if (u.username || u.password) {
+      if (u.password) {
+        username = decodeURIComponent(u.username);
+        password = decodeURIComponent(u.password);
+      } else {
+        const decoded = decodeBase64Utf8(decodeURIComponent(u.username)) || '';
+        const sep = decoded.indexOf(':');
+        if (sep !== -1) {
+          username = decoded.slice(0, sep);
+          password = decoded.slice(sep + 1);
+        } else {
+          username = decodeURIComponent(u.username);
+        }
+      }
+    }
+    return { type: 'socks5', name: hash || `SOCKS5 ${server}:${port}`, server, port, username, password, udp: true };
+  } catch (e) { return null; }
+}
+
+function parseAnyTlsLink(link) {
+  try {
+    const u = new URL(link);
+    const password = decodeURIComponent(u.username || '');
+    const server = u.hostname;
+    const port = parseInt(u.port, 10) || 443;
+    if (!server || !password) return null;
+    const hash = u.hash ? decodeURIComponent(u.hash.slice(1)) : '';
+    const params = u.searchParams;
+    const proxy = { type: 'anytls', name: hash || `AnyTLS ${server}:${port}`, server, port, password, udp: params.get('udp') !== '0' };
+    if (params.get('sni')) proxy.sni = params.get('sni');
+    if (params.get('fp')) proxy.clientFingerprint = params.get('fp');
+    if (params.get('alpn')) proxy.alpn = params.get('alpn').split(',').map(s => s.trim()).filter(Boolean);
+    const pinSha256 = params.get('pinSHA256') || params.get('pcs') || '';
+    if (pinSha256) proxy.fingerprint = pinSha256;
+    if (params.get('vcn')) proxy.nameCertVerify = params.get('vcn');
+    if (params.get('ech')) proxy.echOpts = { enable: true, config: params.get('ech') };
+    if (params.get('insecure') === '1' || params.get('allowInsecure') === '1') proxy.skipCertVerify = true;
+    return proxy;
+  } catch (e) { return null; }
 }
 
 function normalizeJsonProxy(item, fallbackName = '') {
@@ -871,6 +1153,42 @@ function normalizeJsonProxy(item, fallbackName = '') {
     };
   }
 
+  if (rawType === 'masque') {
+    const priv = item.privateKey || item['private-key'] || settings.secretKey || '';
+    const pub = item.publicKey || item['public-key'] || settings.publicKey || '';
+    if (!priv || !pub) return null;
+    return {
+      type: 'masque',
+      name,
+      server,
+      port,
+      privateKey: priv,
+      publicKey: pub,
+      ip: item.ip || undefined,
+      ipv6: item.ipv6 || undefined,
+      network: item.network || 'h3',
+      sni: item.sni || undefined,
+      mtu: item.mtu || undefined,
+      dns: Array.isArray(item.dns) ? item.dns : undefined,
+      skipCertVerify: skipCertVerify || undefined,
+      udp: item.udp !== false
+    };
+  }
+
+  if (rawType === 'anytls') {
+    const password = item.password || (srvObj && srvObj.password) || settings.password || '';
+    if (!password) return null;
+    const proxy = { type: 'anytls', name, server, port, password, udp: item.udp !== false };
+    if (resolvedSni && resolvedSni !== server) proxy.sni = resolvedSni;
+    if (resolvedClientFp) proxy.clientFingerprint = resolvedClientFp;
+    if (resolvedCertFp) proxy.fingerprint = resolvedCertFp;
+    if (resolvedNameCertVerify) proxy.nameCertVerify = resolvedNameCertVerify;
+    if (resolvedEchConfig) proxy.echOpts = { enable: true, config: resolvedEchConfig };
+    if (resolvedAlpn) proxy.alpn = Array.isArray(resolvedAlpn) ? resolvedAlpn : [resolvedAlpn];
+    if (skipCertVerify) proxy.skipCertVerify = true;
+    return proxy;
+  }
+
   return null;
 }
 
@@ -901,7 +1219,7 @@ function extractJsonProxies(node, fallbackName = '') {
 function parseUniversalConfigs(rawText) {
   if (!rawText || !rawText.trim()) return [];
   const results = [];
-  const text = rawText.trim();
+  const text = rawText.replace(/^\uFEFF/, '').trim();
 
   const jsonCandidate = text.replace(/^(?:#[^\r\n]*[\r\n]+)+/, '').trim();
   if (jsonCandidate.startsWith('{') || jsonCandidate.startsWith('[')) {
@@ -935,6 +1253,18 @@ function parseUniversalConfigs(rawText) {
       if (p) results.push(p);
     } else if (trimmed.startsWith('tuic://')) {
       const p = parseTuicLink(trimmed);
+      if (p) results.push(p);
+    } else if (trimmed.startsWith('wireguard://')) {
+      const p = parseWireguardLink(trimmed);
+      if (p) results.push(p);
+    } else if (trimmed.startsWith('masque://')) {
+      const p = parseMasqueLink(trimmed);
+      if (p) results.push(p);
+    } else if (/^socks[45]?:\/\//i.test(trimmed)) {
+      const p = parseSocksLink(trimmed);
+      if (p) results.push(p);
+    } else if (trimmed.startsWith('anytls://')) {
+      const p = parseAnyTlsLink(trimmed);
       if (p) results.push(p);
     }
   }
@@ -1139,6 +1469,14 @@ function serializeProxyToClash(p) {
         res += `\n    grpc-opts:\n      grpc-service-name: "${p.grpcOpts.grpcServiceName || ''}"`;
       } else if (p.network === 'xhttp' && p.xhttpOpts) {
         res += serializeXhttpOpts(p.xhttpOpts);
+      } else if (p.network === 'h2' && p.h2Opts) {
+        res += `\n    h2-opts:\n      path: "${p.h2Opts.path || '/'}"`;
+        if (p.h2Opts.host && p.h2Opts.host.length) res += `\n      host: ["${p.h2Opts.host[0]}"]`;
+      } else if (p.network === 'http' && p.httpOpts) {
+        res += `\n    http-opts:\n      path: ["${(p.httpOpts.path && p.httpOpts.path[0]) || '/'}"]`;
+        if (p.httpOpts.headers && p.httpOpts.headers.Host) {
+          res += `\n      headers:\n        Host: ["${p.httpOpts.headers.Host[0]}"]`;
+        }
       }
     }
     if (p.packetEncoding) res += `\n    packet-encoding: ${p.packetEncoding}`;
@@ -1210,10 +1548,22 @@ function serializeProxyToClash(p) {
     server: ${p.server}
     port: ${p.port}
     password: "${escapeYamlStr(p.password)}"`;
+    if (p.ports) res += `\n    ports: ${p.ports}`;
     if (p.sni) res += `\n    sni: ${p.sni}`;
+    if (p.nameCertVerify) res += `\n    name-cert-verify: ${p.nameCertVerify}`;
+    if (p.fingerprint) res += `\n    fingerprint: "${p.fingerprint}"`;
+    if (p.echOpts && p.echOpts.enable) {
+      res += `\n    ech-opts:\n      enable: true`;
+      if (p.echOpts.config) res += `\n      config: "${p.echOpts.config}"`;
+    }
+    if (p.alpn && p.alpn.length) {
+      res += `\n    alpn: [${p.alpn.map(a => `"${a}"`).join(', ')}]`;
+    }
     if (p.obfs) {
       res += `\n    obfs: ${p.obfs}`;
       if (p.obfsPassword) res += `\n    obfs-password: "${escapeYamlStr(p.obfsPassword)}"`;
+      if (p.obfsMinPacketSize !== undefined && !isNaN(p.obfsMinPacketSize)) res += `\n    obfs-min-packet-size: ${p.obfsMinPacketSize}`;
+      if (p.obfsMaxPacketSize !== undefined && !isNaN(p.obfsMaxPacketSize)) res += `\n    obfs-max-packet-size: ${p.obfsMaxPacketSize}`;
     }
     if (p.skipCertVerify) res += `\n    skip-cert-verify: true`;
     return res;
@@ -1267,6 +1617,44 @@ function serializeProxyToClash(p) {
     if (p.password) res += `\n    password: "${escapeYamlStr(p.password)}"`;
     if (p.tls) res += `\n    tls: true`;
     if (p.type === 'socks5') res += `\n    udp: true`;
+    return res;
+  }
+
+  if (p.type === 'masque') {
+    let res = `  - name: "${safeName}"
+    type: masque
+    server: ${p.server}
+    port: ${p.port}
+    private-key: "${p.privateKey}"
+    public-key: "${p.publicKey}"`;
+    if (p.ip) res += `\n    ip: ${p.ip}`;
+    if (p.ipv6) res += `\n    ipv6: ${p.ipv6}`;
+    if (p.network) res += `\n    network: ${p.network}`;
+    if (p.sni) res += `\n    sni: ${p.sni}`;
+    if (p.mtu) res += `\n    mtu: ${p.mtu}`;
+    if (p.skipCertVerify) res += `\n    skip-cert-verify: true`;
+    if (p.dns && p.dns.length) res += `\n    remote-dns-resolve: true\n    dns: [${p.dns.join(', ')}]`;
+    res += `\n    udp: ${p.udp !== false}`;
+    return res;
+  }
+
+  if (p.type === 'anytls') {
+    let res = `  - name: "${safeName}"
+    type: anytls
+    server: ${p.server}
+    port: ${p.port}
+    password: "${escapeYamlStr(p.password)}"
+    udp: ${p.udp !== false}`;
+    if (p.sni) res += `\n    sni: ${p.sni}`;
+    if (p.clientFingerprint) res += `\n    client-fingerprint: ${p.clientFingerprint}`;
+    if (p.fingerprint) res += `\n    fingerprint: "${p.fingerprint}"`;
+    if (p.nameCertVerify) res += `\n    name-cert-verify: ${p.nameCertVerify}`;
+    if (p.skipCertVerify) res += `\n    skip-cert-verify: true`;
+    if (p.echOpts && p.echOpts.enable) {
+      res += `\n    ech-opts:\n      enable: true`;
+      if (p.echOpts.config) res += `\n      config: "${p.echOpts.config}"`;
+    }
+    if (p.alpn && p.alpn.length) res += `\n    alpn: [${p.alpn.map(a => `"${a}"`).join(', ')}]`;
     return res;
   }
 

@@ -349,7 +349,7 @@
                     <div class="dpi-accordion-inner">
                         <div class="musor1">
                 <div class="settings-card" id="junkPacketSettingsCard">
-                    <div class="settings-group-title">Junk Packet Settings</div>
+                    <div class="settings-group-title">Junk Packet &amp; AmneziaWG Profile</div>
 
                     <label class="modern-checkbox" id="amnezia15-toggle-label">
                         <div class="checkbox">
@@ -362,7 +362,15 @@
                     <div class="radio-group-vertical">
                         <label class="radio-option-item">
                           <div class="checkbox modern-radio">
-                            <input type="radio" id="junk1" name="junk" class="radio" checked/>
+                            <input type="radio" id="junkAuto" name="junk" value="auto" class="radio" />
+                            <span class="radio-fakeradio"></span>
+                            <span class="option-label">Auto / From Config (Preserve input AWG or Light)</span>
+                          </div>
+                        </label>
+
+                        <label class="radio-option-item">
+                          <div class="checkbox modern-radio">
+                            <input type="radio" id="junk1" name="junk" value="light" class="radio" checked/>
                             <span class="radio-fakeradio"></span>
                             <span class="option-label">Light (jc=3, jmin=1, jmax=3)</span>
                           </div>
@@ -370,7 +378,7 @@
 
                         <label class="radio-option-item">
                           <div class="checkbox modern-radio">
-                            <input type="radio" id="junk2" name="junk" class="radio" />
+                            <input type="radio" id="junk2" name="junk" value="heavy" class="radio" />
                             <span class="radio-fakeradio"></span>
                             <span class="option-label">Heavy (jc=5, jmin=10, jmax=40)</span>
                           </div>
@@ -378,9 +386,25 @@
 
                         <label class="radio-option-item">
                           <div class="checkbox modern-radio">
-                            <input type="radio" id="junk3" name="junk" class="radio" />
+                            <input type="radio" id="junkV2" name="junk" value="v2" class="radio" />
                             <span class="radio-fakeradio"></span>
-                            <span class="option-label">Custom Settings</span>
+                            <span class="option-label">AWG 1.5+ / v2 Extended (jc=5, jmin=10, jmax=50)</span>
+                          </div>
+                        </label>
+
+                        <label class="radio-option-item">
+                          <div class="checkbox modern-radio">
+                            <input type="radio" id="junkV3" name="junk" value="v3" class="radio" />
+                            <span class="radio-fakeradio"></span>
+                            <span class="option-label">AWG v3 / v3.1 (version=3, Trailers &amp; Padding)</span>
+                          </div>
+                        </label>
+
+                        <label class="radio-option-item">
+                          <div class="checkbox modern-radio">
+                            <input type="radio" id="junk3" name="junk" value="custom" class="radio" />
+                            <span class="radio-fakeradio"></span>
+                            <span class="option-label">Custom Settings (v1.0 / v1.5 / v2 / v3.1)</span>
                           </div>
                         </label>
                     </div>
@@ -398,6 +422,63 @@
                             <label class="param-label" for="jmax1">jmax =</label>
                             <input type="number" id="jmax1" class="param-input" maxlength="4" placeholder="3" value="3" />
                         </div>
+
+                        <div class="awg-grid-2">
+                            <div class="param-row-compact">
+                                <label class="param-label" for="s1_1">s1 =</label>
+                                <input type="number" id="s1_1" class="param-input param-input-sm" placeholder="0" />
+                            </div>
+                            <div class="param-row-compact">
+                                <label class="param-label" for="s2_1">s2 =</label>
+                                <input type="number" id="s2_1" class="param-input param-input-sm" placeholder="0" />
+                            </div>
+                            <div class="param-row-compact">
+                                <label class="param-label" for="h1_1">h1 =</label>
+                                <input type="text" id="h1_1" class="param-input param-input-sm" placeholder="1" />
+                            </div>
+                            <div class="param-row-compact">
+                                <label class="param-label" for="h2_1">h2 =</label>
+                                <input type="text" id="h2_1" class="param-input param-input-sm" placeholder="2" />
+                            </div>
+                            <div class="param-row-compact">
+                                <label class="param-label" for="h3_1">h3 =</label>
+                                <input type="text" id="h3_1" class="param-input param-input-sm" placeholder="3" />
+                            </div>
+                            <div class="param-row-compact">
+                                <label class="param-label" for="h4_1">h4 =</label>
+                                <input type="text" id="h4_1" class="param-input param-input-sm" placeholder="4" />
+                            </div>
+                        </div>
+
+                        <details class="awg-sub-details">
+                            <summary>AWG v1.5+ Extended (S3/S4, I2-I5, J1-J3, Itime)</summary>
+                            <div class="awg-sub-body">
+                                <div class="awg-grid-2">
+                                    <div class="param-row-compact">
+                                        <label class="param-label" for="s3_1">s3 =</label>
+                                        <input type="number" id="s3_1" class="param-input param-input-sm" placeholder="auto" />
+                                    </div>
+                                    <div class="param-row-compact">
+                                        <label class="param-label" for="s4_1">s4 =</label>
+                                        <input type="number" id="s4_1" class="param-input param-input-sm" placeholder="auto" />
+                                    </div>
+                                    <div class="param-row-compact">
+                                        <label class="param-label" for="itime_1">itime =</label>
+                                        <input type="number" id="itime_1" class="param-input param-input-sm" placeholder="0" />
+                                    </div>
+                                </div>
+                                <div class="awg-stack-fields">
+                                    <input type="text" id="i2_1" class="modern-input awg-mini-input" placeholder="I2 (optional, e.g. <b 0x...>)" spellcheck="false" autocomplete="off" />
+                                    <input type="text" id="i3_1" class="modern-input awg-mini-input" placeholder="I3 (optional)" spellcheck="false" autocomplete="off" />
+                                    <input type="text" id="i4_1" class="modern-input awg-mini-input" placeholder="I4 (optional)" spellcheck="false" autocomplete="off" />
+                                    <input type="text" id="i5_1" class="modern-input awg-mini-input" placeholder="I5 (optional)" spellcheck="false" autocomplete="off" />
+                                    <input type="text" id="j1_1" class="modern-input awg-mini-input" placeholder="J1 (v1.5 only, optional)" spellcheck="false" autocomplete="off" />
+                                    <input type="text" id="j2_1" class="modern-input awg-mini-input" placeholder="J2 (v1.5 only, optional)" spellcheck="false" autocomplete="off" />
+                                    <input type="text" id="j3_1" class="modern-input awg-mini-input" placeholder="J3 (v1.5 only, optional)" spellcheck="false" autocomplete="off" />
+                                </div>
+                            </div>
+                        </details>
+
                         <div class="junk-actions-row">
                             <button class="randombtn modern-secondary-btn" id="randomJunkBtn" type="button">
                                 <span>Generate Random</span>
@@ -406,6 +487,66 @@
                                 <span>Reset Defaults</span>
                             </button>
                         </div>
+                    </div>
+
+                    <div id="awg-v3-inputs" class="custom-inputs hidden">
+                        <div class="settings-group-title" style="margin-bottom: 0.65rem;">AmneziaWG v3 / v3.1 Options</div>
+                        <div class="awg-grid-2">
+                            <div class="param-row-compact">
+                                <label class="param-label" for="awgVersion">version =</label>
+                                <input type="number" id="awgVersion" class="param-input param-input-sm" placeholder="auto" />
+                            </div>
+                            <div class="param-row-compact">
+                                <label class="param-label" for="awgContentPadding">padding =</label>
+                                <input type="text" id="awgContentPadding" class="param-input param-input-sm" placeholder="0-32" />
+                            </div>
+                        </div>
+                        <div class="awg-stack-fields" style="margin-top: 0.5rem;">
+                            <input type="text" id="awgHeaderProtectionKey" class="modern-input awg-mini-input" placeholder="header-protection-key (Base64, optional)" spellcheck="false" autocomplete="off" />
+                        </div>
+                        <div class="awg-check-row">
+                            <label class="modern-checkbox">
+                                <div class="checkbox">
+                                    <input type="checkbox" id="awgRandomTrailers" class="hidden" />
+                                    <span class="checkmark"></span>
+                                    <span class="option-label">random-trailers</span>
+                                </div>
+                            </label>
+                            <label class="modern-checkbox">
+                                <div class="checkbox">
+                                    <input type="checkbox" id="awgDisableCookies" class="hidden" />
+                                    <span class="checkmark"></span>
+                                    <span class="option-label">disable-cookies</span>
+                                </div>
+                            </label>
+                        </div>
+                        <details class="awg-sub-details">
+                            <summary>v3 Handshake &amp; Keepalive Timers</summary>
+                            <div class="awg-sub-body">
+                                <div class="awg-grid-2">
+                                    <div class="param-row-compact">
+                                        <label class="param-label" for="awgRekeyAfterTime">rekey-after =</label>
+                                        <input type="number" id="awgRekeyAfterTime" class="param-input param-input-sm" placeholder="120" />
+                                    </div>
+                                    <div class="param-row-compact">
+                                        <label class="param-label" for="awgRekeyTimeout">rekey-to =</label>
+                                        <input type="number" id="awgRekeyTimeout" class="param-input param-input-sm" placeholder="5" />
+                                    </div>
+                                    <div class="param-row-compact">
+                                        <label class="param-label" for="awgRejectAfterTime">reject-after =</label>
+                                        <input type="number" id="awgRejectAfterTime" class="param-input param-input-sm" placeholder="180" />
+                                    </div>
+                                    <div class="param-row-compact">
+                                        <label class="param-label" for="awgKeepaliveTimeout">keepalive =</label>
+                                        <input type="number" id="awgKeepaliveTimeout" class="param-input param-input-sm" placeholder="10" />
+                                    </div>
+                                    <div class="param-row-compact">
+                                        <label class="param-label" for="awgMaxHandshakeAttempts">max-retry =</label>
+                                        <input type="number" id="awgMaxHandshakeAttempts" class="param-input param-input-sm" placeholder="18" />
+                                    </div>
+                                </div>
+                            </div>
+                        </details>
                     </div>
                 </div>
 

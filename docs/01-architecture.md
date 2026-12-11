@@ -70,12 +70,10 @@ const contents = await Promise.all(confPromises);
 All extracted text streams are concatenated into a unified text buffer separated by standardized newlines.
 
 ### Phase 2: Lexical Analysis & AST Generation
-The `parseWireGuardConfigs(content)` function processes the raw text stream line by line:
-- Normalizes carriage returns (`\r\n` → `\n`).
-- Strips trailing inline comments and leading whitespace.
-- Identifies section headers (`[Interface]` and `[Peer]`).
-- Binds key-value pairs to the active section.
-- Extracts pre-section comment metadata (e.g., `# privado.rix-003`).
+The `parseUniversalConfigs(rawText)` engine (and `parseWireGuardConfigs`) processes the raw text stream:
+- Strips leading UTF-8 BOM (`\uFEFF`) and normalizes carriage returns (`\r\n` → `\n`).
+- Automatically Base64-decodes raw pasted subscription payloads when no plain-text headers or URI schemes are present.
+- Extracts JSON/Xray arrays (filtering `blackhole`/`freedom`/`dns`/`loopback`), WireGuard INI/URIs (`wireguard://`), OpenVPN `.ovpn`, and URI schemes (`vless://`, `vmess://` Base64 & Standard URI, `trojan://`, `ss://`, `hy2://`/`hysteria2://`, `tuic://`, `masque://`, `socks://`/`socks4://`/`socks5://`, `anytls://`).
 
 ### Phase 3: Geo-Location & Endpoint Disambiguation
 For each parsed configuration:
@@ -85,11 +83,14 @@ For each parsed configuration:
 
 ### Phase 4: DPI Obfuscation Parameter Enrichment
 The `getAmneziaOptions(cfg)` engine inspects UI settings and incoming configuration data:
-- If **Light** is active: assigns `jc: 3, jmin: 1, jmax: 3, s1: 0, s2: 0, h1: 1..4`.
-- If **Heavy** is active: assigns `jc: 5, jmin: 10, jmax: 40, s1: 0, s2: 0, h1: 1..4`.
-- If **Custom** is active: parses `#jc1`, `#jmin1`, `#jmax1` input values.
-- If **Amnezia 1.5** is enabled: attaches the 1,500+ character hex payload `i1` from `#i1_1` or defaults to `DEFAULT_I1`.
-- Any existing custom handshake padding sizes (`s1`, `s2`, `h1`-`h4`) present in the input file are preserved.
+- **Auto / From Config:** Preserves existing AmneziaWG parameters if present in the input; otherwise falls back to **Light**.
+- **Light:** `jc: 3, jmin: 1, jmax: 3, s1: 0, s2: 0, h1..h4: 1..4`.
+- **Heavy:** `jc: 5, jmin: 10, jmax: 40, s1: 0, s2: 0, h1..h4: 1..4`.
+- **AWG 1.5+ / v2:** `jc: 5, jmin: 10, jmax: 50, s1: 0, s2: 0, h1..h4: 1..4`.
+- **AWG v3 / v3.1:** `version: 3, jc: 4, jmin: 5, jmax: 35, content-padding-addition: "0-32", random-trailers: true`.
+- **Custom:** Parses `#jc1`, `#jmin1`, `#jmax1`, `s1`–`s4`, `h1`–`h4`, `i2`–`i5`, `j1`–`j3`, `itime`, and v3 fields (`#awgVersion`, `#awgHeaderProtectionKey`, `#awgContentPadding`, `#awgRandomTrailers`, `#awgDisableCookies`, timers).
+- **Amnezia 1.5 (`I1`):** Attaches `i1` from `#i1_1` or `DEFAULT_I1` when enabled.
+- Preserves any server-specific v1.5 / v2 / v3 parameters present in the input file when using non-custom presets.
 
 ### Phase 5: Output Generation & Schema Serialization
 Depending on the selected output mode (`clash`, `awg`, or `wiresocket`):

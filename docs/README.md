@@ -1,7 +1,7 @@
 # Universal Proxy Converter to Clash Meta (Mihomo Core)
 ## Comprehensive Technical Documentation & Architecture Reference
 
-Welcome to the technical documentation of the **Universal Proxy Converter to Clash Meta / Mihomo Core** suite. This repository houses an advanced, client-side, zero-telemetry conversion engine designed to transform **WireGuard**, **AmneziaWG**, **OpenVPN (.ovpn)**, and modern **V2Ray URI links** (**VLESS Reality/WS/gRPC**, **VMess**, **Trojan**, **Shadowsocks**, **Hysteria 2**, **TUIC**) into enterprise-grade Clash Meta (Mihomo Core) YAML configurations, native AmneziaWG `.conf` files, and WireSock client configurations.
+Welcome to the technical documentation of the **Universal Proxy Converter to Clash Meta / Mihomo Core** suite. This repository houses an advanced, client-side, zero-telemetry conversion engine designed to transform **WireGuard** (`wireguard://` & `.conf`), **AmneziaWG (v1.0 / v1.5 / v2 / v3.1)**, **OpenVPN (.ovpn)**, **MASQUE (`masque://`)**, **AnyTLS (`anytls://`)**, **SOCKS (`socks://`)**, **Xray JSON / Batch Arrays**, and modern **V2Ray URI links** (**VLESS Reality/XHTTP/WS/gRPC**, **VMess Base64 & Standard URI**, **Trojan**, **Shadowsocks**, **Hysteria 2**, **TUIC**) into enterprise-grade Clash Meta (Mihomo Core v1.19.34) YAML configurations, native AmneziaWG `.conf` files, and WireSock client configurations.
 
 The system is purpose-built to circumvent modern Deep Packet Inspection (DPI) censorship systems (such as those deployed in Iran, Russia, and China) while optimizing routing, split-tunneling, ad-blocking, and DNS privacy.
 
@@ -39,8 +39,8 @@ flowchart LR
 - **Hybrid Platform Support:** Provides both an interactive web application (`index.html`, `script.js`, `styles.css`) and a standalone headless Python CLI tool (`converter.py`).
 
 ### 2. Robust DPI Circumvention
-- Implements full support for **AmneziaWG v1.5 obfuscation protocol** (including the massive 1,500+ character `I1` handshake init payload).
-- Provides instant presets (**Light**, **Heavy**, **Custom Parameters**) to inject arbitrary junk packets (`Jc`, `Jmin`, `Jmax`) and randomize handshake packet sizes (`S1`, `S2`, `H1`-`H4`).
+- Implements full support for **AmneziaWG v1.0, v1.5, v2, and v3/v3.1** obfuscation parameters (`Jc`/`Jmin`/`Jmax`, `S1`–`S4`, `H1`–`H4`, `I1`–`I5`, `J1`–`J3`, `Itime`, `version: 3`, `header-protection-key`, `content-padding-addition`, `random-trailers`, `disable-cookies`, and handshake timers).
+- Provides six selectable profiles (**Auto / From Config**, **Light**, **Heavy**, **AWG 1.5+ / v2**, **AWG v3 / v3.1**, and **Custom Settings**) while preserving server-specific parameters from imported configs.
 
 ### 3. Enterprise Clash Meta (Mihomo Core) Configuration
 - Standardized port layout (`mixed-port: 7890`).
@@ -76,8 +76,8 @@ flowchart LR
 # Convert a single file or directory to Clash YAML with Iran bypass and custom bypass rules
 python converter.py --input ./configs/privado.rix-003.conf --output clash.yaml --bypass 1.2.3.4 --bypass https://example.com
 
-# Convert with Fake-IP DNS mode and custom DNS
-python converter.py --input ./configs --output clash_fakeip.yaml --dns-mode fake-ip --dns https://freedns.controld.com/x-hagezi-ultimate
+# Convert with Fake-IP DNS mode, custom DNS, and AmneziaWG v3 profile
+python converter.py --input ./configs --output clash_fakeip.yaml --dns-mode fake-ip --dns https://freedns.controld.com/x-hagezi-ultimate --awg-profile v3
 ```
 
 ---

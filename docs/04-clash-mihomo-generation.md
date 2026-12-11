@@ -308,13 +308,14 @@ Supports modern AEAD ciphers (`chacha20-ietf-poly1305`, `aes-256-gcm`), SIP002 U
 ```
 
 ### 4.7 Hysteria 2
-Supports cutting-edge QUIC-based Hysteria 2 protocol (`hy2://` and `hysteria2://`) with Salamander obfuscation:
+Supports cutting-edge QUIC-based Hysteria 2 protocol (`hy2://` and `hysteria2://`) with `salamander` & `gecko` obfuscation (`obfs-min-packet-size`, `obfs-max-packet-size`), port hopping (`mport` → `ports`), `pinSHA256`, `vcn`, `ech`, and `alpn`:
 ```yaml
   - name: "🇯🇵 Tokyo Hysteria2"
     type: hysteria2
     server: tokyo.server.com
     port: 8443
     password: pass123
+    ports: 10000-20000
     sni: tokyo.server.com
     skip-cert-verify: true
 ```
@@ -332,6 +333,29 @@ Next-generation QUIC proxy protocol with custom ALPN and BBR congestion control:
     alpn: ["h3"]
     congestion-controller: bbr
     udp-relay-mode: native
+```
+
+### 4.9 MASQUE, AnyTLS & SOCKS5
+Supports Mihomo v1.19.34 **MASQUE** (`masque://` → `type: masque`, `network: h3`/`h2`), **AnyTLS** (`anytls://` → `type: anytls`), and **SOCKS** (`socks://`, `socks4://`, `socks5://` → `type: socks5`):
+```yaml
+  - name: "MASQUE Node"
+    type: masque
+    server: 162.159.198.1
+    port: 443
+    private-key: "<EC_PRIVATE_KEY>"
+    public-key: "<EC_PUBLIC_KEY>"
+    ip: 172.16.0.2/32
+    network: h3
+    udp: true
+
+  - name: "AnyTLS Node"
+    type: anytls
+    server: any.example.com
+    port: 443
+    password: "secret"
+    sni: any.example.com
+    client-fingerprint: chrome
+    udp: true
 ```
 
 ---

@@ -13,11 +13,14 @@ While the internal parser handles keys case-insensitively, AmneziaWG's underlyin
 
 ```javascript
 const AWG_PARAM_DISPLAY = {
+    version: 'Version',
     jc: 'Jc',
     jmin: 'Jmin',
     jmax: 'Jmax',
     s1: 'S1',
     s2: 'S2',
+    s3: 'S3',
+    s4: 'S4',
     h1: 'H1',
     h2: 'H2',
     h3: 'H3',
@@ -26,7 +29,20 @@ const AWG_PARAM_DISPLAY = {
     i2: 'I2',
     i3: 'I3',
     i4: 'I4',
-    i5: 'I5'
+    i5: 'I5',
+    j1: 'J1',
+    j2: 'J2',
+    j3: 'J3',
+    itime: 'Itime',
+    'header-protection-key': 'HeaderProtectionKey',
+    'content-padding-addition': 'ContentPaddingAddition',
+    'rekey-after-time': 'RekeyAfterTime',
+    'rekey-timeout': 'RekeyTimeout',
+    'reject-after-time': 'RejectAfterTime',
+    'keepalive-timeout': 'KeepaliveTimeout',
+    'max-handshake-attempts': 'MaxHandshakeAttempts',
+    'random-trailers': 'RandomTrailers',
+    'disable-cookies': 'DisableCookies'
 };
 ```
 

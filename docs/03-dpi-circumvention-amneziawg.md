@@ -100,10 +100,13 @@ The server verifies the presence of this magic payload before responding, effect
 
 ## 📊 4. Preset Profiles Comparison
 
-The converter provides three built-in profiles:
+The converter provides six built-in profiles (supporting AmneziaWG v1.0, v1.5, v2, and v3/v3.1 per Mihomo v1.19.34):
 
-| Profile | `Jc` | `Jmin` | `Jmax` | `S1`, `S2` | `H1`-`H4` | Overhead | Recommended Use-Case |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **Light** *(Default)* | `3` | `1` | `3` | `0, 0` | `1, 2, 3, 4` | Low (~1%) | General bypass, gaming, low-bandwidth connections. Minimal battery drain on mobile. |
-| **Heavy** | `5` | `10` | `40` | `0, 0` | `1, 2, 3, 4` | Moderate (~3-5%) | High-censorship regions (Iran MCI, Irancell, Rightel during protests). |
-| **Custom** | *User* | *User* | *User* | *Config* | *Config* | Variable | Network administrators tuning for specific ISP packet filters. |
+| Profile | `version` | `Jc` | `Jmin` | `Jmax` | Extras | Recommended Use-Case |
+| :--- | :---: | :---: | :---: | :---: | :--- | :--- |
+| **Auto / From Config** | *Preserved* | *Preserved* | *Preserved* | *Preserved* | Preserves input AWG or falls back to Light | Importing pre-tuned AWG `.conf` files without overwriting server keys. |
+| **Light** *(Default)* | — | `3` | `1` | `3` | `S1=0, S2=0, H1..H4=1..4` | General bypass, gaming, low-bandwidth connections. |
+| **Heavy** | — | `5` | `10` | `40` | `S1=0, S2=0, H1..H4=1..4` + `I1` | High-censorship regions (Iran MCI, Irancell, Rightel). |
+| **AWG 1.5+ / v2** | — | `5` | `10` | `50` | Preserves `S3`/`S4`, `I1`–`I5`, `J1`–`J3` | Extended AWG 1.5 / v2 deployments. |
+| **AWG v3 / v3.1** | `3` | `4` | `5` | `35` | `content-padding-addition: 0-32`, `random-trailers: true` | Next-gen AmneziaWG v3/v3.1 servers (`version: 3` engine in Mihomo). |
+| **Custom** | *User* | *User* | *User* | *User* | Full `S1`–`S4`, `H1`–`H4`, `I1`–`I5`, `J1`–`J3`, `Itime`, and v3 fields | Network administrators tuning for specific ISP packet filters. |

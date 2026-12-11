@@ -154,10 +154,20 @@ function stripInlineComment(line) {
 ```
 
 ### 3.2 Case Insensitivity & Obfuscation Parameter Routing
-All keys are mapped to lowercase keys for internal consistency. Keys belonging to AmneziaWG obfuscation are routed to an `amneziaOptions` dictionary:
+All keys are mapped to lowercase keys for internal consistency. Keys belonging to AmneziaWG v1.0, v1.5, v2, and v3/v3.1 obfuscation are routed to `amneziaOptions` (while `Reserved` is parsed as a 3-byte array or Base64 string):
 
 ```javascript
-const AMNEZIA_KEYS = new Set(['jc', 'jmin', 'jmax', 's1', 's2', 'h1', 'h2', 'h3', 'h4', 'i1', 'i2', 'i3', 'i4', 'i5']);
+const AMNEZIA_KEYS = ['version', 'jc', 'jmin', 'jmax', 's1', 's2', 's3', 's4', 'h1', 'h2', 'h3', 'h4'];
+const AMNEZIA15_KEYS = [
+    'i1', 'i2', 'i3', 'i4', 'i5', 'j1', 'j2', 'j3', 'itime',
+    'header-protection-key', 'content-padding-addition',
+    'rekey-after-time', 'rekey-timeout', 'reject-after-time',
+    'keepalive-timeout', 'max-handshake-attempts',
+    'random-trailers', 'disable-cookies'
+];
+```
+
+In addition to `.conf` INI files, `parseWireguardLink` supports `wireguard://secretKey@host:port?publickey=...&presharedkey=...&address=...&mtu=...&dns=...&reserved=...#remarks` URIs.
 
 function parseKeyValue(line, section, config) {
     const eqIdx = line.indexOf('=');
