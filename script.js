@@ -55,6 +55,13 @@ const IATA_CITIES = {
     'atl': { country: 'United States', city: 'Atlanta', code: 'US', flag: '🇺🇸' },
     'was': { country: 'United States', city: 'Washington', code: 'US', flag: '🇺🇸' },
     'iad': { country: 'United States', city: 'Washington', code: 'US', flag: '🇺🇸' },
+    'dca': { country: 'United States', city: 'Washington', code: 'US', flag: '🇺🇸' },
+    'stl': { country: 'United States', city: 'St. Louis', code: 'US', flag: '🇺🇸' },
+    'sfo': { country: 'United States', city: 'San Francisco', code: 'US', flag: '🇺🇸' },
+    'sjc': { country: 'United States', city: 'San Jose', code: 'US', flag: '🇺🇸' },
+    'den': { country: 'United States', city: 'Denver', code: 'US', flag: '🇺🇸' },
+    'bos': { country: 'United States', city: 'Boston', code: 'US', flag: '🇺🇸' },
+    'phx': { country: 'United States', city: 'Phoenix', code: 'US', flag: '🇺🇸' },
     'yyz': { country: 'Canada', city: 'Toronto', code: 'CA', flag: '🇨🇦' },
     'yul': { country: 'Canada', city: 'Montreal', code: 'CA', flag: '🇨🇦' },
     'yyc': { country: 'Canada', city: 'Calgary', code: 'CA', flag: '🇨🇦' },
@@ -2002,8 +2009,21 @@ function parseOpenVpnConfigs(rawText) {
         const isFileMarker = /^#\s*===\s*.+?\s*===\s*$/.test(trimmed);
         const isClientStart = /^client$/i.test(trimmed);
         if (hasRemote && (isFileMarker || (isClientStart && hasCaOrCert))) {
-            chunks.push(currLines.join('\n'));
-            currLines = [line];
+            const movedHeader = [];
+            if (!isFileMarker) {
+                while (currLines.length > 0) {
+                    const tail = currLines[currLines.length - 1].trim();
+                    if (!tail || tail.startsWith('#') || tail.startsWith(';')) {
+                        movedHeader.unshift(currLines.pop());
+                    } else {
+                        break;
+                    }
+                }
+            }
+            if (currLines.some(l => l.trim())) {
+                chunks.push(currLines.join('\n'));
+            }
+            currLines = [...movedHeader, line];
             hasRemote = false;
             hasCaOrCert = false;
             continue;
@@ -2059,10 +2079,7 @@ function parseOpenVpnConfigs(rawText) {
             if (tagOpenMatch) {
                 inTag = tagOpenMatch[1].toLowerCase();
                 tagBuffers[inTag] = [];
-                if (!name && pendingComments.length > 0) {
-                    name = pendingComments[pendingComments.length - 1];
-                    pendingComments = [];
-                }
+                pendingComments = [];
                 continue;
             }
 
@@ -2085,9 +2102,9 @@ function parseOpenVpnConfigs(rawText) {
             if (cmd === 'remote' || cmd === 'client' || cmd === 'dev' || cmd === 'proto') {
                 if (!name && pendingComments.length > 0) {
                     name = pendingComments[pendingComments.length - 1];
-                    pendingComments = [];
                 }
             }
+            pendingComments = [];
 
             if (cmd === 'remote') {
                 if (parts[1]) server = parts[1];
