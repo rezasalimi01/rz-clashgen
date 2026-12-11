@@ -2229,17 +2229,27 @@ def generate_clash_yaml(
     bypass_data = collect_custom_bypass(custom_bypass)
     custom_bypass_rules = bypass_data['rules']
     custom_fake_ip_filters = bypass_data['fake_ip_filters']
+    reserved_clash_names = {"DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "PROXY", "AUTO"}
+    used_names = set()
     name_counts = {}
     proxies = []
 
     for p in raw_proxies:
-        base_name = detect_country_and_name(p.get('name', ''), f"{p.get('server')}:{p.get('port')}")
-        if base_name in name_counts:
-            name_counts[base_name] += 1
-            node_name = f"{base_name} {name_counts[base_name]}"
-        else:
+        base_name = detect_country_and_name(p.get('name', ''), f"{p.get('server')}:{p.get('port')}").strip() or "Proxy"
+        if base_name.upper() in reserved_clash_names:
+            base_name = f"{base_name} Node"
+
+        candidate = base_name
+        if candidate.lower() in used_names:
+            n = name_counts.get(base_name, 1) + 1
+            while f"{base_name} {n}".lower() in used_names:
+                n += 1
+            name_counts[base_name] = n
+            candidate = f"{base_name} {n}"
+        elif base_name not in name_counts:
             name_counts[base_name] = 1
-            node_name = base_name
+        used_names.add(candidate.lower())
+        node_name = candidate
 
         p_copy = dict(p)
         p_copy['name'] = node_name

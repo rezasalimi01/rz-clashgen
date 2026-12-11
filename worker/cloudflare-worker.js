@@ -2929,17 +2929,28 @@ export default {
       return new Response('No valid proxy nodes found in upstream subscription.', { status: 422 });
     }
 
-    // Deduplicate proxy names
+    // Collision-proof proxy name deduplication (guards reserved Clash keywords & pre-numbered names)
+    const RESERVED_CLASH_NAMES = new Set(['DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'COMPATIBLE', 'PROXY', 'AUTO']);
+    const usedNames = new Set();
     const nameCountMap = {};
     const proxies = rawProxies.map(p => {
-      let baseName = p.name || `${p.type.toUpperCase()} ${p.server}:${p.port}`;
-      if (nameCountMap[baseName]) {
-        nameCountMap[baseName] += 1;
-        baseName = `${baseName} ${nameCountMap[baseName]}`;
-      } else {
+      let baseName = (p.name || `${p.type.toUpperCase()} ${p.server}:${p.port}`).trim();
+      if (RESERVED_CLASH_NAMES.has(baseName.toUpperCase())) {
+        baseName = `${baseName} Node`;
+      }
+      let candidate = baseName;
+      if (usedNames.has(candidate.toLowerCase())) {
+        let n = (nameCountMap[baseName] || 1) + 1;
+        while (usedNames.has(`${baseName} ${n}`.toLowerCase())) {
+          n += 1;
+        }
+        nameCountMap[baseName] = n;
+        candidate = `${baseName} ${n}`;
+      } else if (!nameCountMap[baseName]) {
         nameCountMap[baseName] = 1;
       }
-      return { ...p, name: baseName };
+      usedNames.add(candidate.toLowerCase());
+      return { ...p, name: candidate };
     });
 
     const dnsMode = ['fake-ip', 'redir-host-proxy', 'redir-host-direct'].includes(params.get('dnsMode'))

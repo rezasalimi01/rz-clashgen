@@ -4183,6 +4183,8 @@ function convert() {
     const directDns = (getById('directDnsInput')?.value || '').trim() || 'system';
     const customMtuVal = parseInt(getById('customMTU')?.value);
 
+    const RESERVED_CLASH_NAMES = new Set(['DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'COMPATIBLE', 'PROXY', 'AUTO']);
+    const usedNames = new Set();
     const nameCountMap = {};
     let wgIndex = 0;
     let ovpnIndex = 0;
@@ -4190,16 +4192,25 @@ function convert() {
     const effectiveOvpnMode = (totalOvpnCount >= 2 && ovpnAuthMode === 'per-node') ? 'per-node' : 'all';
 
     const proxies = rawProxies.map((p, idx) => {
-        let baseName = detectCountryAndName(p.name, `${p.server}:${p.port}`);
+        let baseName = (detectCountryAndName(p.name, `${p.server}:${p.port}`) || 'Proxy').trim();
+        if (RESERVED_CLASH_NAMES.has(baseName.toUpperCase())) {
+            baseName = `${baseName} Node`;
+        }
 
-        // Deduplication
-        if (nameCountMap[baseName]) {
-            nameCountMap[baseName]++;
-            baseName = `${baseName} ${nameCountMap[baseName]}`;
-        } else {
+        // Collision-proof deduplication (handles pre-numbered names and case collisions)
+        let candidate = baseName;
+        if (usedNames.has(candidate.toLowerCase())) {
+            let n = (nameCountMap[baseName] || 1) + 1;
+            while (usedNames.has(`${baseName} ${n}`.toLowerCase())) {
+                n++;
+            }
+            nameCountMap[baseName] = n;
+            candidate = `${baseName} ${n}`;
+        } else if (!nameCountMap[baseName]) {
             nameCountMap[baseName] = 1;
         }
-        p.name = baseName;
+        usedNames.add(candidate.toLowerCase());
+        p.name = candidate;
 
         // Protocol-specific handling
         if (p.type === 'wireguard') {
