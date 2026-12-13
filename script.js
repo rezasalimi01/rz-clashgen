@@ -1560,6 +1560,8 @@ function decodeSublinkPayload(rawBody) {
             (decoded.startsWith('{') ||
                 decoded.startsWith('[') ||
                 /\[interface\]/i.test(decoded) ||
+                decoded.includes('<ca>') ||
+                decoded.includes('dev tun') ||
                 /(vless|vmess|trojan|ss|ssr|hysteria|hysteria2|hy2|hysteria2\+realm|hy2\+realm|tuic|wireguard|masque|socks[45]?|anytls|mierus):\/\//i.test(decoded))
         ) {
             return decoded.trim();
@@ -1977,12 +1979,29 @@ function base64DecodeUnicode(str) {
     }
 }
 
-// 1. OpenVPN Parser
+// 1. OpenVPN Parser (aligned with Mihomo transport/openvpn/config.go & adapter/outbound/openvpn.go)
 const MIHOMO_OVPN_AUTH_SET = new Set(['MD5', 'SHA1', 'SHA256', 'SHA384', 'SHA512']);
+const MIHOMO_OVPN_CIPHER_SET = new Set([
+    'AES-128-GCM', 'AES-192-GCM', 'AES-256-GCM',
+    'AES-128-CBC', 'AES-192-CBC', 'AES-256-CBC',
+    'CHACHA20-POLY1305'
+]);
 function normalizeOvpnAuth(rawAuth) {
     if (!rawAuth) return '';
     const norm = String(rawAuth).trim().replace(/-/g, '').toUpperCase();
     return MIHOMO_OVPN_AUTH_SET.has(norm) ? norm : '';
+}
+function normalizeOvpnCipher(rawCipher) {
+    if (!rawCipher) return '';
+    let norm = String(rawCipher).trim().toUpperCase();
+    if (norm === 'AES-CBC') norm = 'AES-128-CBC';
+    return MIHOMO_OVPN_CIPHER_SET.has(norm) ? norm : '';
+}
+function normalizeOvpnProto(rawProto) {
+    const p = String(rawProto || '').trim().toLowerCase();
+    if (!p || p === 'udp' || p === 'udp4') return 'udp';
+    if (p === 'tcp' || p === 'tcp-client' || p === 'tcp4' || p === 'tcp4-client') return 'tcp';
+    return p.includes('tcp') ? 'tcp' : 'udp';
 }
 
 function parseOpenVpnConfigs(rawText) {
@@ -2051,10 +2070,17 @@ function parseOpenVpnConfigs(rawText) {
         let server = '';
         let port = 1194;
         let proto = 'udp';
-        let cipher = '';
+        let dev = '';
+        let rawCipher = '';
+        let dataCiphers = [];
+        let dataCiphersFallback = '';
         let auth = '';
         let keyDirection = '';
-        let compLzo = false;
+        let compLzo = '';
+        let ping;
+        let pingRestart;
+        let tranWindow;
+        let handshakeTimeout;
         let username = '';
         let password = '';
         let mtu = 1500;
@@ -2076,12 +2102,10 @@ function parseOpenVpnConfigs(rawText) {
             }
 
             if (line.startsWith('[') && line.endsWith(']')) {
-                // Clear pending comments from WireGuard interface/peer headers if mixed
                 pendingComments = [];
                 continue;
             }
 
-            // Tag open
             const tagOpenMatch = line.match(/^<([a-zA-Z0-9_-]+)>/);
             if (tagOpenMatch) {
                 inTag = tagOpenMatch[1].toLowerCase();
@@ -2090,7 +2114,6 @@ function parseOpenVpnConfigs(rawText) {
                 continue;
             }
 
-            // Tag close
             const tagCloseMatch = line.match(/^<\/([a-zA-Z0-9_-]+)>/);
             if (tagCloseMatch) {
                 inTag = null;
@@ -2102,7 +2125,6 @@ function parseOpenVpnConfigs(rawText) {
                 continue;
             }
 
-            // Standard directives
             const parts = line.split(/\s+/);
             const cmd = parts[0].toLowerCase();
 
@@ -2114,35 +2136,78 @@ function parseOpenVpnConfigs(rawText) {
             pendingComments = [];
 
             if (cmd === 'remote') {
-                if (parts[1]) server = parts[1];
-                if (parts[2]) port = parseInt(parts[2]) || 1194;
-                if (parts[3]) {
-                    const p = parts[3].toLowerCase();
-                    proto = p.includes('tcp') ? 'tcp' : 'udp';
+                if (!server) {
+                    if (parts[1]) server = parts[1].replace(/^\[|\]$/g, '');
+                    if (parts[2]) port = parseInt(parts[2], 10) || 1194;
+                    if (parts[3]) proto = normalizeOvpnProto(parts[3]);
                 }
             } else if (cmd === 'port' && parts[1]) {
-                port = parseInt(parts[1]) || 1194;
+                port = parseInt(parts[1], 10) || 1194;
             } else if (cmd === 'proto' && parts[1]) {
-                const p = parts[1].toLowerCase();
-                proto = p.includes('tcp') ? 'tcp' : 'udp';
+                proto = normalizeOvpnProto(parts[1]);
+            } else if (cmd === 'dev' && parts[1]) {
+                dev = /^tun/i.test(parts[1]) ? 'tun' : parts[1].toLowerCase();
             } else if (cmd === 'cipher' && parts[1]) {
-                cipher = parts[1];
+                rawCipher = parts[1];
+            } else if ((cmd === 'data-ciphers' || cmd === 'ncp-ciphers') && parts[1]) {
+                dataCiphers = parts[1].split(':').map(c => normalizeOvpnCipher(c)).filter(Boolean);
+            } else if (cmd === 'data-ciphers-fallback' && parts[1]) {
+                dataCiphersFallback = normalizeOvpnCipher(parts[1]);
             } else if (cmd === 'auth' && parts[1]) {
                 auth = normalizeOvpnAuth(parts[1]);
-            } else if (cmd === 'key-direction' && parts[1]) {
+            } else if (cmd === 'key-direction' && (parts[1] === '0' || parts[1] === '1')) {
                 keyDirection = parts[1];
+            } else if (cmd === 'tls-auth' && (parts[2] === '0' || parts[2] === '1')) {
+                keyDirection = parts[2];
             } else if (cmd === 'comp-lzo') {
-                compLzo = parts[1] ? parts[1].toLowerCase() !== 'no' : true;
+                const arg = parts[1] ? parts[1].toLowerCase() : 'yes';
+                compLzo = (arg === 'no') ? '' : 'yes';
+            } else if (cmd === 'compress' && parts[1] && /^lzo/i.test(parts[1])) {
+                compLzo = 'yes';
             } else if (cmd === 'tun-mtu' && parts[1]) {
-                mtu = parseInt(parts[1]) || 1500;
+                mtu = parseInt(parts[1], 10) || 1500;
+            } else if (cmd === 'ping' && parts[1]) {
+                const v = parseInt(parts[1], 10);
+                if (v > 0) ping = v;
+            } else if (cmd === 'ping-restart' && parts[1]) {
+                const v = parseInt(parts[1], 10);
+                if (v > 0) pingRestart = v;
+            } else if (cmd === 'keepalive' && parts[1] && parts[2]) {
+                const v1 = parseInt(parts[1], 10);
+                const v2 = parseInt(parts[2], 10);
+                if (v1 > 0) ping = v1;
+                if (v2 > 0) pingRestart = v2;
+            } else if (cmd === 'hand-window' && parts[1]) {
+                const v = parseInt(parts[1], 10);
+                if (v >= 0) handshakeTimeout = v;
+            } else if (cmd === 'tran-window' && parts[1]) {
+                const v = parseInt(parts[1], 10);
+                if (v >= 0) tranWindow = v;
             }
         }
 
-        // Handle inline auth-user-pass
         if (tagBuffers['auth-user-pass']) {
             const upLines = tagBuffers['auth-user-pass'].map(l => l.trim()).filter(Boolean);
             if (upLines.length >= 1) username = upLines[0];
             if (upLines.length >= 2) password = upLines[1];
+        }
+
+        let cipher = normalizeOvpnCipher(rawCipher);
+        if (!cipher && rawCipher && dataCiphers.length > 0) {
+            cipher = dataCiphers[0];
+        }
+
+        let tlsAuth = tagBuffers['tls-auth'] ? tagBuffers['tls-auth'].join('\n') : undefined;
+        let tlsCrypt = tagBuffers['tls-crypt'] ? tagBuffers['tls-crypt'].join('\n') : undefined;
+        let tlsCryptV2 = tagBuffers['tls-crypt-v2'] ? tagBuffers['tls-crypt-v2'].join('\n') : undefined;
+        // Mihomo treats tls-crypt-v2, tls-crypt, and tls-auth as mutually exclusive
+        if (tlsCryptV2) {
+            tlsCrypt = undefined;
+            tlsAuth = undefined;
+            keyDirection = '';
+        } else if (tlsCrypt) {
+            tlsAuth = undefined;
+            keyDirection = '';
         }
 
         if (server) {
@@ -2152,18 +2217,26 @@ function parseOpenVpnConfigs(rawText) {
                 server,
                 port,
                 proto,
+                dev: dev && dev !== 'tun' ? dev : undefined,
                 cipher: cipher || undefined,
+                dataCiphers: dataCiphers.length ? dataCiphers : undefined,
+                dataCiphersFallback: dataCiphersFallback || undefined,
                 auth: auth || undefined,
                 keyDirection: keyDirection || undefined,
                 compLzo: compLzo || undefined,
+                ping,
+                pingRestart,
+                tranWindow,
+                handshakeTimeout,
                 mtu,
                 username: username || undefined,
                 password: password || undefined,
                 ca: tagBuffers['ca'] ? tagBuffers['ca'].join('\n') : undefined,
                 cert: tagBuffers['cert'] ? tagBuffers['cert'].join('\n') : undefined,
                 key: tagBuffers['key'] ? tagBuffers['key'].join('\n') : undefined,
-                tlsAuth: tagBuffers['tls-auth'] ? tagBuffers['tls-auth'].join('\n') : undefined,
-                tlsCrypt: tagBuffers['tls-crypt'] ? tagBuffers['tls-crypt'].join('\n') : undefined
+                tlsAuth,
+                tlsCrypt,
+                tlsCryptV2
             });
         }
     });
@@ -3703,6 +3776,8 @@ function parseUniversalConfigs(rawText) {
                 (decoded.trim().startsWith('{') ||
                     decoded.trim().startsWith('[') ||
                     /\[interface\]/i.test(decoded) ||
+                    decoded.includes('<ca>') ||
+                    decoded.includes('dev tun') ||
                     /(vless|vmess|trojan|ss|ssr|hysteria|hysteria2|hy2|hysteria2\+realm|hy2\+realm|tuic|wireguard|masque|socks[45]?|anytls|mierus):\/\//i.test(decoded))
             ) {
                 text = decoded.trim();
@@ -3884,15 +3959,31 @@ function serializeProxyToClash(p) {
     type: openvpn
     server: ${p.server}
     port: ${p.port}
-    proto: ${p.proto || 'udp'}`;
+    proto: ${normalizeOvpnProto(p.proto)}`;
 
+        if (p.dev && p.dev !== 'tun') res += `\n    dev: ${p.dev}`;
         if (p.username) res += `\n    username: "${p.username}"`;
         if (p.password) res += `\n    password: "${p.password}"`;
-        if (p.cipher) res += `\n    cipher: ${p.cipher}`;
+        const normCipher = normalizeOvpnCipher(p.cipher);
+        if (normCipher) res += `\n    cipher: ${normCipher}`;
+        if (Array.isArray(p.dataCiphers) && p.dataCiphers.length > 0) {
+            const validCiphers = p.dataCiphers.map(c => normalizeOvpnCipher(c)).filter(Boolean);
+            if (validCiphers.length > 0) res += `\n    data-ciphers: [${validCiphers.map(c => `"${c}"`).join(', ')}]`;
+        }
+        const normFallback = normalizeOvpnCipher(p.dataCiphersFallback);
+        if (normFallback) res += `\n    data-ciphers-fallback: ${normFallback}`;
         const normalizedAuth = normalizeOvpnAuth(p.auth);
         if (normalizedAuth) res += `\n    auth: ${normalizedAuth}`;
-        if (p.keyDirection !== undefined) res += `\n    key-direction: ${p.keyDirection}`;
-        if (p.compLzo !== undefined) res += `\n    comp-lzo: "${p.compLzo}"`;
+        if (!p.tlsCrypt && !p.tlsCryptV2 && (p.keyDirection === '0' || p.keyDirection === '1')) {
+            res += `\n    key-direction: "${p.keyDirection}"`;
+        }
+        if (p.compLzo === true || p.compLzo === 'yes' || p.compLzo === 'adaptive') {
+            res += `\n    comp-lzo: "yes"`;
+        }
+        if (p.ping > 0) res += `\n    ping: ${p.ping}`;
+        if (p.pingRestart > 0) res += `\n    ping-restart: ${p.pingRestart}`;
+        if (p.tranWindow !== undefined && p.tranWindow >= 0) res += `\n    tran-window: ${p.tranWindow}`;
+        if (p.handshakeTimeout !== undefined && p.handshakeTimeout >= 0) res += `\n    handshake-timeout: ${p.handshakeTimeout}`;
         if (p.mtu) res += `\n    mtu: ${p.mtu}`;
 
         const formatPem = (pemStr, keyName) => {
@@ -3903,8 +3994,9 @@ function serializeProxyToClash(p) {
         if (p.ca) res += formatPem(p.ca, 'ca');
         if (p.cert) res += formatPem(p.cert, 'cert');
         if (p.key) res += formatPem(p.key, 'key');
-        if (p.tlsAuth) res += formatPem(p.tlsAuth, 'tls-auth');
-        if (p.tlsCrypt) res += formatPem(p.tlsCrypt, 'tls-crypt');
+        if (p.tlsCryptV2) res += formatPem(p.tlsCryptV2, 'tls-crypt-v2');
+        else if (p.tlsCrypt) res += formatPem(p.tlsCrypt, 'tls-crypt');
+        else if (p.tlsAuth) res += formatPem(p.tlsAuth, 'tls-auth');
 
         return res;
     }

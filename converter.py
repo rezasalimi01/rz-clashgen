@@ -243,8 +243,13 @@ def parse_wireguard(content: str) -> List[Dict[str, Any]]:
         })
     return proxies
 
-# --- 2. OpenVPN Parser ---
+# --- 2. OpenVPN Parser (aligned with Mihomo transport/openvpn/config.go & adapter/outbound/openvpn.go) ---
 MIHOMO_OVPN_AUTH_SET = {'MD5', 'SHA1', 'SHA256', 'SHA384', 'SHA512'}
+MIHOMO_OVPN_CIPHER_SET = {
+    'AES-128-GCM', 'AES-192-GCM', 'AES-256-GCM',
+    'AES-128-CBC', 'AES-192-CBC', 'AES-256-CBC',
+    'CHACHA20-POLY1305',
+}
 
 
 def normalize_ovpn_auth(raw_auth: str) -> str:
@@ -254,117 +259,244 @@ def normalize_ovpn_auth(raw_auth: str) -> str:
     return norm if norm in MIHOMO_OVPN_AUTH_SET else ''
 
 
+def normalize_ovpn_cipher(raw_cipher: str) -> str:
+    if not raw_cipher:
+        return ''
+    norm = str(raw_cipher).strip().upper()
+    if norm == 'AES-CBC':
+        norm = 'AES-128-CBC'
+    return norm if norm in MIHOMO_OVPN_CIPHER_SET else ''
+
+
+def normalize_ovpn_proto(raw_proto: str) -> str:
+    p = str(raw_proto or '').strip().lower()
+    if not p or p in ('udp', 'udp4'):
+        return 'udp'
+    if p in ('tcp', 'tcp-client', 'tcp4', 'tcp4-client'):
+        return 'tcp'
+    return 'tcp' if 'tcp' in p else 'udp'
+
+
 def parse_openvpn(raw_text: str) -> List[Dict[str, Any]]:
-    lines = raw_text.replace('\r\n', '\n').split('\n')
-    name = ''
-    server = ''
-    port = 1194
-    proto = 'udp'
-    cipher = ''
-    auth = ''
-    key_direction = ''
-    comp_lzo = None
-    username = ''
-    password = ''
-    mtu = 1500
-
-    in_tag = None
-    tag_buffers = {}
-    pending_comments = []
-
-    for line in lines:
-        trimmed = line.strip()
-        if not trimmed:
-            continue
-
-        if trimmed.startswith('#') or trimmed.startswith(';'):
-            comment = re.sub(r'^[#;]+\s*', '', trimmed).strip()
-            comment = re.sub(r'^[#\-=\s]+|[#\-=\s]+$', '', comment).strip()
-            if comment and not any(k in comment.lower() for k in ['generated', 'clash', 'mihomo']):
-                pending_comments.append(comment)
-            continue
-
-        if trimmed.startswith('[') and trimmed.endswith(']'):
-            pending_comments = []
-            continue
-
-        tag_open = re.match(r'^<([a-zA-Z0-9_-]+)>', trimmed)
-        if tag_open:
-            in_tag = tag_open.group(1).lower()
-            tag_buffers[in_tag] = []
-            if not name and pending_comments:
-                name = pending_comments[-1]
-                pending_comments = []
-            continue
-
-        tag_close = re.match(r'^</([a-zA-Z0-9_-]+)>', trimmed)
-        if tag_close:
-            in_tag = None
-            continue
-
-        if in_tag:
-            tag_buffers[in_tag].append(trimmed)
-            continue
-
-        parts = trimmed.split()
-        cmd = parts[0].lower()
-
-        if cmd in ('remote', 'client', 'dev', 'proto'):
-            if not name and pending_comments:
-                name = pending_comments[-1]
-                pending_comments = []
-
-        if cmd == 'remote':
-            if len(parts) > 1:
-                server = parts[1]
-            if len(parts) > 2:
-                port = int(parts[2]) if parts[2].isdigit() else 1194
-            if len(parts) > 3:
-                proto = 'tcp' if 'tcp' in parts[3].lower() else 'udp'
-        elif cmd == 'port' and len(parts) > 1 and parts[1].isdigit():
-            port = int(parts[1])
-        elif cmd == 'proto' and len(parts) > 1:
-            proto = 'tcp' if 'tcp' in parts[1].lower() else 'udp'
-        elif cmd == 'cipher' and len(parts) > 1:
-            cipher = parts[1]
-        elif cmd == 'auth' and len(parts) > 1:
-            auth = normalize_ovpn_auth(parts[1])
-        elif cmd == 'key-direction' and len(parts) > 1:
-            key_direction = parts[1]
-        elif cmd == 'comp-lzo':
-            comp_lzo = False if (len(parts) > 1 and parts[1].lower() == 'no') else True
-        elif cmd == 'tun-mtu' and len(parts) > 1 and parts[1].isdigit():
-            mtu = int(parts[1])
-
-    if 'auth-user-pass' in tag_buffers:
-        up = [l for l in tag_buffers['auth-user-pass'] if l]
-        if len(up) >= 1:
-            username = up[0]
-        if len(up) >= 2:
-            password = up[1]
-
-    if not server:
+    if not raw_text or not raw_text.strip():
         return []
 
-    return [{
-        'type': 'openvpn',
-        'name': name or f"OpenVPN {server}:{port}",
-        'server': server,
-        'port': port,
-        'proto': proto,
-        'cipher': cipher or None,
-        'auth': auth or None,
-        'key_direction': key_direction or None,
-        'comp_lzo': comp_lzo,
-        'mtu': mtu,
-        'username': username or None,
-        'password': password or None,
-        'ca': '\n'.join(tag_buffers['ca']) if 'ca' in tag_buffers else None,
-        'cert': '\n'.join(tag_buffers['cert']) if 'cert' in tag_buffers else None,
-        'key': '\n'.join(tag_buffers['key']) if 'key' in tag_buffers else None,
-        'tls_auth': '\n'.join(tag_buffers['tls-auth']) if 'tls-auth' in tag_buffers else None,
-        'tls_crypt': '\n'.join(tag_buffers['tls-crypt']) if 'tls-crypt' in tag_buffers else None
-    }]
+    raw_lines = raw_text.replace('\r\n', '\n').split('\n')
+    chunks: List[str] = []
+    curr_lines: List[str] = []
+    has_remote = False
+    has_ca_or_cert = False
+    in_xml_tag: Optional[str] = None
+
+    for line in raw_lines:
+        trimmed = line.strip()
+        if in_xml_tag:
+            curr_lines.append(line)
+            if trimmed.lower() == f'</{in_xml_tag}>':
+                in_xml_tag = None
+            continue
+        open_match = re.match(r'^<([a-z0-9-]+)>$', trimmed, re.I)
+        if open_match:
+            tag = open_match.group(1).lower()
+            if tag in ('ca', 'cert'):
+                has_ca_or_cert = True
+            in_xml_tag = tag
+            curr_lines.append(line)
+            continue
+        is_file_marker = bool(re.match(r'^#\s*===\s*.+?\s*===\s*$', trimmed))
+        is_client_start = bool(re.match(r'^client$', trimmed, re.I))
+        if has_remote and (is_file_marker or (is_client_start and has_ca_or_cert)):
+            moved_header: List[str] = []
+            if not is_file_marker:
+                while curr_lines:
+                    tail = curr_lines[-1].strip()
+                    if not tail or tail.startswith('#') or tail.startswith(';'):
+                        moved_header.insert(0, curr_lines.pop())
+                    else:
+                        break
+            if any(l.strip() for l in curr_lines):
+                chunks.append('\n'.join(curr_lines))
+            curr_lines = moved_header + [line]
+            has_remote = False
+            has_ca_or_cert = False
+            continue
+        if re.match(r'^remote\s+', trimmed, re.I):
+            has_remote = True
+        if re.match(r'^ca\s+', trimmed, re.I):
+            has_ca_or_cert = True
+        curr_lines.append(line)
+    if any(l.strip() for l in curr_lines):
+        chunks.append('\n'.join(curr_lines))
+
+    configs: List[Dict[str, Any]] = []
+    for idx, chunk in enumerate(chunks):
+        lines = chunk.replace('\r\n', '\n').split('\n')
+        name = ''
+        server = ''
+        port = 1194
+        proto = 'udp'
+        dev = ''
+        raw_cipher = ''
+        data_ciphers: List[str] = []
+        data_ciphers_fallback = ''
+        auth = ''
+        key_direction = ''
+        comp_lzo = ''
+        ping = None
+        ping_restart = None
+        tran_window = None
+        handshake_timeout = None
+        username = ''
+        password = ''
+        mtu = 1500
+
+        in_tag = None
+        tag_buffers: Dict[str, List[str]] = {}
+        pending_comments: List[str] = []
+
+        for line in lines:
+            trimmed = line.strip()
+            if not trimmed:
+                continue
+
+            if trimmed.startswith('#') or trimmed.startswith(';'):
+                comment = re.sub(r'^[#;]+\s*', '', trimmed).strip()
+                comment = re.sub(r'^[#\-=\s]+|[#\-=\s]+$', '', comment).strip()
+                if comment and not any(k in comment.lower() for k in ['generated', 'clash', 'mihomo']):
+                    pending_comments.append(comment)
+                continue
+
+            if trimmed.startswith('[') and trimmed.endswith(']'):
+                pending_comments = []
+                continue
+
+            tag_open = re.match(r'^<([a-zA-Z0-9_-]+)>', trimmed)
+            if tag_open:
+                in_tag = tag_open.group(1).lower()
+                tag_buffers[in_tag] = []
+                if not name and pending_comments:
+                    name = pending_comments[-1]
+                pending_comments = []
+                continue
+
+            tag_close = re.match(r'^</([a-zA-Z0-9_-]+)>', trimmed)
+            if tag_close:
+                in_tag = None
+                continue
+
+            if in_tag:
+                tag_buffers[in_tag].append(trimmed)
+                continue
+
+            parts = trimmed.split()
+            cmd = parts[0].lower()
+
+            if cmd in ('remote', 'client', 'dev', 'proto'):
+                if not name and pending_comments:
+                    name = pending_comments[-1]
+            pending_comments = []
+
+            if cmd == 'remote':
+                if not server:
+                    if len(parts) > 1:
+                        server = parts[1].strip('[]')
+                    if len(parts) > 2:
+                        port = int(parts[2]) if parts[2].isdigit() else 1194
+                    if len(parts) > 3:
+                        proto = normalize_ovpn_proto(parts[3])
+            elif cmd == 'port' and len(parts) > 1 and parts[1].isdigit():
+                port = int(parts[1])
+            elif cmd == 'proto' and len(parts) > 1:
+                proto = normalize_ovpn_proto(parts[1])
+            elif cmd == 'dev' and len(parts) > 1:
+                dev = 'tun' if parts[1].lower().startswith('tun') else parts[1].lower()
+            elif cmd == 'cipher' and len(parts) > 1:
+                raw_cipher = parts[1]
+            elif cmd in ('data-ciphers', 'ncp-ciphers') and len(parts) > 1:
+                data_ciphers = [c for c in (normalize_ovpn_cipher(x) for x in parts[1].split(':')) if c]
+            elif cmd == 'data-ciphers-fallback' and len(parts) > 1:
+                data_ciphers_fallback = normalize_ovpn_cipher(parts[1])
+            elif cmd == 'auth' and len(parts) > 1:
+                auth = normalize_ovpn_auth(parts[1])
+            elif cmd == 'key-direction' and len(parts) > 1 and parts[1] in ('0', '1'):
+                key_direction = parts[1]
+            elif cmd == 'tls-auth' and len(parts) > 2 and parts[2] in ('0', '1'):
+                key_direction = parts[2]
+            elif cmd == 'comp-lzo':
+                arg = parts[1].lower() if len(parts) > 1 else 'yes'
+                comp_lzo = '' if arg == 'no' else 'yes'
+            elif cmd == 'compress' and len(parts) > 1 and parts[1].lower().startswith('lzo'):
+                comp_lzo = 'yes'
+            elif cmd == 'tun-mtu' and len(parts) > 1 and parts[1].isdigit():
+                mtu = int(parts[1])
+            elif cmd == 'ping' and len(parts) > 1 and parts[1].isdigit() and int(parts[1]) > 0:
+                ping = int(parts[1])
+            elif cmd == 'ping-restart' and len(parts) > 1 and parts[1].isdigit() and int(parts[1]) > 0:
+                ping_restart = int(parts[1])
+            elif cmd == 'keepalive' and len(parts) > 2:
+                if parts[1].isdigit() and int(parts[1]) > 0:
+                    ping = int(parts[1])
+                if parts[2].isdigit() and int(parts[2]) > 0:
+                    ping_restart = int(parts[2])
+            elif cmd == 'hand-window' and len(parts) > 1 and parts[1].isdigit():
+                handshake_timeout = int(parts[1])
+            elif cmd == 'tran-window' and len(parts) > 1 and parts[1].isdigit():
+                tran_window = int(parts[1])
+
+        if 'auth-user-pass' in tag_buffers:
+            up = [l for l in tag_buffers['auth-user-pass'] if l]
+            if len(up) >= 1:
+                username = up[0]
+            if len(up) >= 2:
+                password = up[1]
+
+        if not server:
+            continue
+
+        cipher = normalize_ovpn_cipher(raw_cipher)
+        if not cipher and raw_cipher and data_ciphers:
+            cipher = data_ciphers[0]
+
+        tls_auth = '\n'.join(tag_buffers['tls-auth']) if 'tls-auth' in tag_buffers else None
+        tls_crypt = '\n'.join(tag_buffers['tls-crypt']) if 'tls-crypt' in tag_buffers else None
+        tls_crypt_v2 = '\n'.join(tag_buffers['tls-crypt-v2']) if 'tls-crypt-v2' in tag_buffers else None
+        if tls_crypt_v2:
+            tls_crypt = None
+            tls_auth = None
+            key_direction = ''
+        elif tls_crypt:
+            tls_auth = None
+            key_direction = ''
+
+        configs.append({
+            'type': 'openvpn',
+            'name': name or f"OpenVPN {idx + 1}",
+            'server': server,
+            'port': port,
+            'proto': proto,
+            'dev': dev if (dev and dev != 'tun') else None,
+            'cipher': cipher or None,
+            'data_ciphers': data_ciphers or None,
+            'data_ciphers_fallback': data_ciphers_fallback or None,
+            'auth': auth or None,
+            'key_direction': key_direction or None,
+            'comp_lzo': comp_lzo or None,
+            'ping': ping,
+            'ping_restart': ping_restart,
+            'tran_window': tran_window,
+            'handshake_timeout': handshake_timeout,
+            'mtu': mtu,
+            'username': username or None,
+            'password': password or None,
+            'ca': '\n'.join(tag_buffers['ca']) if 'ca' in tag_buffers else None,
+            'cert': '\n'.join(tag_buffers['cert']) if 'cert' in tag_buffers else None,
+            'key': '\n'.join(tag_buffers['key']) if 'key' in tag_buffers else None,
+            'tls_auth': tls_auth,
+            'tls_crypt': tls_crypt,
+            'tls_crypt_v2': tls_crypt_v2,
+        })
+
+    return configs
 
 # --- 3. VLESS Parser ---
 # --- Shared XHTTP Extra / XMUX / DownloadSettings Helpers ---
@@ -1942,6 +2074,8 @@ def parse_universal_content(text: str) -> List[Dict[str, Any]]:
             if decoded and (
                 decoded.strip().startswith(('{', '['))
                 or '[interface]' in decoded.lower()
+                or '<ca>' in decoded
+                or 'dev tun' in decoded
                 or bool(re.search(r'(?i)(vless|vmess|trojan|ss|ssr|hysteria|hysteria2|hy2|hysteria2\+realm|hy2\+realm|tuic|wireguard|masque|socks[45]?|anytls|mierus)://', decoded))
             ):
                 text = decoded.strip()
@@ -2065,20 +2199,39 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
     type: openvpn
     server: {server}
     port: {port}
-    proto: {p.get('proto', 'udp')}"""
+    proto: {normalize_ovpn_proto(p.get('proto', 'udp'))}"""
+        if p.get('dev') and p['dev'] != 'tun':
+            res += f"""\n    dev: {p['dev']}"""
         if p.get('username'):
             res += f"""\n    username: "{p['username']}\""""
         if p.get('password'):
             res += f"""\n    password: "{p['password']}\""""
-        if p.get('cipher'):
-            res += f"""\n    cipher: {p['cipher']}"""
+        norm_cipher = normalize_ovpn_cipher(p.get('cipher', ''))
+        if norm_cipher:
+            res += f"""\n    cipher: {norm_cipher}"""
+        if p.get('data_ciphers'):
+            valid_dc = [c for c in (normalize_ovpn_cipher(x) for x in p['data_ciphers']) if c]
+            if valid_dc:
+                dc_items = ', '.join([f'"{c}"' for c in valid_dc])
+                res += f"""\n    data-ciphers: [{dc_items}]"""
+        norm_fb = normalize_ovpn_cipher(p.get('data_ciphers_fallback', ''))
+        if norm_fb:
+            res += f"""\n    data-ciphers-fallback: {norm_fb}"""
         norm_auth = normalize_ovpn_auth(p.get('auth', ''))
         if norm_auth:
             res += f"""\n    auth: {norm_auth}"""
-        if p.get('key_direction') is not None:
-            res += f"""\n    key-direction: {p['key_direction']}"""
-        if p.get('comp_lzo') is not None:
-            res += f"""\n    comp-lzo: "{str(p['comp_lzo']).lower()}\""""
+        if not p.get('tls_crypt') and not p.get('tls_crypt_v2') and str(p.get('key_direction', '')) in ('0', '1'):
+            res += f"""\n    key-direction: "{p['key_direction']}\""""
+        if p.get('comp_lzo') in (True, 'yes', 'adaptive'):
+            res += """\n    comp-lzo: "yes\""""
+        if p.get('ping') and int(p['ping']) > 0:
+            res += f"""\n    ping: {int(p['ping'])}"""
+        if p.get('ping_restart') and int(p['ping_restart']) > 0:
+            res += f"""\n    ping-restart: {int(p['ping_restart'])}"""
+        if p.get('tran_window') is not None and int(p['tran_window']) >= 0:
+            res += f"""\n    tran-window: {int(p['tran_window'])}"""
+        if p.get('handshake_timeout') is not None and int(p['handshake_timeout']) >= 0:
+            res += f"""\n    handshake-timeout: {int(p['handshake_timeout'])}"""
         if p.get('mtu'):
             res += f"""\n    mtu: {p['mtu']}"""
 
@@ -2086,9 +2239,15 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
             lines = ['      ' + l for l in pem.splitlines()]
             return f"\n    {key_name}: |\n" + '\n'.join(lines)
 
-        for pem_key, yaml_key in [('ca', 'ca'), ('cert', 'cert'), ('key', 'key'), ('tls_auth', 'tls-auth'), ('tls_crypt', 'tls-crypt')]:
+        for pem_key, yaml_key in [('ca', 'ca'), ('cert', 'cert'), ('key', 'key')]:
             if p.get(pem_key):
                 res += format_pem(p[pem_key], yaml_key)
+        if p.get('tls_crypt_v2'):
+            res += format_pem(p['tls_crypt_v2'], 'tls-crypt-v2')
+        elif p.get('tls_crypt'):
+            res += format_pem(p['tls_crypt'], 'tls-crypt')
+        elif p.get('tls_auth'):
+            res += format_pem(p['tls_auth'], 'tls-auth')
         return res
 
     elif ptype == 'vless':
