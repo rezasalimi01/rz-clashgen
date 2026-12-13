@@ -244,6 +244,16 @@ def parse_wireguard(content: str) -> List[Dict[str, Any]]:
     return proxies
 
 # --- 2. OpenVPN Parser ---
+MIHOMO_OVPN_AUTH_SET = {'MD5', 'SHA1', 'SHA256', 'SHA384', 'SHA512'}
+
+
+def normalize_ovpn_auth(raw_auth: str) -> str:
+    if not raw_auth:
+        return ''
+    norm = str(raw_auth).strip().replace('-', '').upper()
+    return norm if norm in MIHOMO_OVPN_AUTH_SET else ''
+
+
 def parse_openvpn(raw_text: str) -> List[Dict[str, Any]]:
     lines = raw_text.replace('\r\n', '\n').split('\n')
     name = ''
@@ -318,7 +328,7 @@ def parse_openvpn(raw_text: str) -> List[Dict[str, Any]]:
         elif cmd == 'cipher' and len(parts) > 1:
             cipher = parts[1]
         elif cmd == 'auth' and len(parts) > 1:
-            auth = parts[1]
+            auth = normalize_ovpn_auth(parts[1])
         elif cmd == 'key-direction' and len(parts) > 1:
             key_direction = parts[1]
         elif cmd == 'comp-lzo':
@@ -518,8 +528,8 @@ def _serialize_xhttp_opts(xo: Dict[str, Any]) -> str:
         res += f'\n      no-grpc-header: {str(xo["no_grpc_header"]).lower()}'
     if xo.get('x_padding_bytes'):
         res += f'\n      x-padding-bytes: "{xo["x_padding_bytes"]}"'
-    if 'x_padding_obfs_mode' in xo:
-        res += f'\n      x-padding-obfs-mode: {str(xo["x_padding_obfs_mode"]).lower()}'
+    obfs_mode = str(xo['x_padding_obfs_mode']).lower() if 'x_padding_obfs_mode' in xo else 'false'
+    res += f'\n      x-padding-obfs-mode: {obfs_mode}'
     if xo.get('x_padding_key'):
         res += f'\n      x-padding-key: "{xo["x_padding_key"]}"'
     if xo.get('x_padding_header'):
@@ -709,7 +719,7 @@ def parse_vless(link: str) -> Optional[Dict[str, Any]]:
         if encryption and encryption != 'none':
             proxy['encryption'] = encryption
 
-        packet_encoding = (qs.get('packetEncoding', ['']) or qs.get('packet_encoding', ['']))[0] or ('xudp' if network == 'xhttp' or 'vision' in flow else '')
+        packet_encoding = (qs.get('packetEncoding', ['']) or qs.get('packet_encoding', ['']))[0] or ('xudp' if 'vision' in flow else '')
         if packet_encoding:
             proxy['packet_encoding'] = packet_encoding
 
@@ -1405,7 +1415,7 @@ def normalize_json_proxy(item: Dict[str, Any], fallback_name: str = "") -> Optio
 
         if encryption and encryption != 'none':
             proxy['encryption'] = encryption
-        pkt_enc = item.get('packet_encoding') or item.get('packetEncoding') or ('xudp' if net == 'xhttp' or 'vision' in flow else '')
+        pkt_enc = item.get('packet_encoding') or item.get('packetEncoding') or ('xudp' if 'vision' in flow else '')
         if pkt_enc:
             proxy['packet_encoding'] = pkt_enc
         return proxy
@@ -1780,8 +1790,9 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
             res += f"""\n    password: "{p['password']}\""""
         if p.get('cipher'):
             res += f"""\n    cipher: {p['cipher']}"""
-        if p.get('auth'):
-            res += f"""\n    auth: {p['auth']}"""
+        norm_auth = normalize_ovpn_auth(p.get('auth', ''))
+        if norm_auth:
+            res += f"""\n    auth: {norm_auth}"""
         if p.get('key_direction') is not None:
             res += f"""\n    key-direction: {p['key_direction']}"""
         if p.get('comp_lzo') is not None:
@@ -1832,15 +1843,14 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
             res += f"""\n    reality-opts:\n      public-key: {p['reality_opts']['public_key']}"""
             if p['reality_opts'].get('short_id'):
                 res += f"""\n      short-id: {p['reality_opts']['short_id']}"""
-            if p['reality_opts'].get('spider_x'):
-                res += f"""\n      spider-x: {p['reality_opts']['spider_x']}"""
 
         if p.get('alpn'):
             alpn_items = ', '.join([f'"{a}"' for a in p['alpn']])
             res += f"""\n    alpn: [{alpn_items}]"""
 
+        vless_net = p.get('network') or 'tcp'
+        res += f"""\n    network: {vless_net}"""
         if p.get('network'):
-            res += f"""\n    network: {p['network']}"""
             if p['network'] == 'ws' and p.get('ws_opts'):
                 res += f"""\n    ws-opts:\n      path: "{p['ws_opts'].get('path', '/')}\""""
                 if p['ws_opts'].get('v2ray_http_upgrade'):

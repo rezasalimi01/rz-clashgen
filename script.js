@@ -1978,6 +1978,13 @@ function base64DecodeUnicode(str) {
 }
 
 // 1. OpenVPN Parser
+const MIHOMO_OVPN_AUTH_SET = new Set(['MD5', 'SHA1', 'SHA256', 'SHA384', 'SHA512']);
+function normalizeOvpnAuth(rawAuth) {
+    if (!rawAuth) return '';
+    const norm = String(rawAuth).trim().replace(/-/g, '').toUpperCase();
+    return MIHOMO_OVPN_AUTH_SET.has(norm) ? norm : '';
+}
+
 function parseOpenVpnConfigs(rawText) {
     if (!rawText || !rawText.trim()) return [];
 
@@ -2121,7 +2128,7 @@ function parseOpenVpnConfigs(rawText) {
             } else if (cmd === 'cipher' && parts[1]) {
                 cipher = parts[1];
             } else if (cmd === 'auth' && parts[1]) {
-                auth = parts[1];
+                auth = normalizeOvpnAuth(parts[1]);
             } else if (cmd === 'key-direction' && parts[1]) {
                 keyDirection = parts[1];
             } else if (cmd === 'comp-lzo') {
@@ -2306,7 +2313,8 @@ function serializeXhttpOpts(xo) {
     }
     if (xo.noGrpcHeader !== undefined) out += `\n      no-grpc-header: ${xo.noGrpcHeader}`;
     if (xo.xPaddingBytes) out += `\n      x-padding-bytes: "${xo.xPaddingBytes}"`;
-    if (xo.xPaddingObfsMode !== undefined) out += `\n      x-padding-obfs-mode: ${xo.xPaddingObfsMode}`;
+    const obfsMode = xo.xPaddingObfsMode !== undefined ? xo.xPaddingObfsMode : false;
+    out += `\n      x-padding-obfs-mode: ${obfsMode}`;
     if (xo.xPaddingKey) out += `\n      x-padding-key: "${xo.xPaddingKey}"`;
     if (xo.xPaddingHeader) out += `\n      x-padding-header: "${xo.xPaddingHeader}"`;
     if (xo.xPaddingPlacement) out += `\n      x-padding-placement: ${xo.xPaddingPlacement}`;
@@ -2501,7 +2509,7 @@ function parseVlessLink(link) {
             proxy.encryption = encryption;
         }
 
-        const packetEncoding = params.get('packetEncoding') || params.get('packet_encoding') || params.get('packet-encoding') || (network === 'xhttp' || flow.includes('vision') ? 'xudp' : '');
+        const packetEncoding = params.get('packetEncoding') || params.get('packet_encoding') || params.get('packet-encoding') || (flow.includes('vision') ? 'xudp' : '');
         if (packetEncoding) {
             proxy.packetEncoding = packetEncoding;
         }
@@ -3221,7 +3229,7 @@ function normalizeJsonProxy(item, fallbackName = '') {
         if (encryption && encryption !== 'none') {
             proxy.encryption = encryption;
         }
-        const pktEnc = item.packet_encoding || item.packetEncoding || (net === 'xhttp' || flow.includes('vision') ? 'xudp' : '');
+        const pktEnc = item.packet_encoding || item.packetEncoding || (flow.includes('vision') ? 'xudp' : '');
         if (pktEnc) {
             proxy.packetEncoding = pktEnc;
         }
@@ -3641,7 +3649,8 @@ function serializeProxyToClash(p) {
         if (p.username) res += `\n    username: "${p.username}"`;
         if (p.password) res += `\n    password: "${p.password}"`;
         if (p.cipher) res += `\n    cipher: ${p.cipher}`;
-        if (p.auth) res += `\n    auth: ${p.auth}`;
+        const normalizedAuth = normalizeOvpnAuth(p.auth);
+        if (normalizedAuth) res += `\n    auth: ${normalizedAuth}`;
         if (p.keyDirection !== undefined) res += `\n    key-direction: ${p.keyDirection}`;
         if (p.compLzo !== undefined) res += `\n    comp-lzo: "${p.compLzo}"`;
         if (p.mtu) res += `\n    mtu: ${p.mtu}`;
@@ -3689,12 +3698,12 @@ function serializeProxyToClash(p) {
             res += `\n    reality-opts:
       public-key: ${p.realityOpts.publicKey}`;
             if (p.realityOpts.shortId) res += `\n      short-id: ${p.realityOpts.shortId}`;
-            if (p.realityOpts.spiderX) res += `\n      spider-x: ${p.realityOpts.spiderX}`;
         }
 
-        if (p.network) {
-            res += `\n    network: ${p.network}`;
-            if (p.network === 'ws' && p.wsOpts) {
+        const vlessNet = p.network || 'tcp';
+        res += `\n    network: ${vlessNet}`;
+        if (vlessNet) {
+            if (vlessNet === 'ws' && p.wsOpts) {
                 res += `\n    ws-opts:
       path: "${p.wsOpts.path || '/'}"`;
                 if (p.wsOpts.v2rayHttpUpgrade) res += `\n      v2ray-http-upgrade: true`;

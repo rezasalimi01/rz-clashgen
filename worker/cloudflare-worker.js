@@ -243,7 +243,8 @@ function serializeXhttpOpts(xo) {
   }
   if (xo.noGrpcHeader !== undefined) out += `\n      no-grpc-header: ${xo.noGrpcHeader}`;
   if (xo.xPaddingBytes) out += `\n      x-padding-bytes: "${xo.xPaddingBytes}"`;
-  if (xo.xPaddingObfsMode !== undefined) out += `\n      x-padding-obfs-mode: ${xo.xPaddingObfsMode}`;
+  const obfsMode = xo.xPaddingObfsMode !== undefined ? xo.xPaddingObfsMode : false;
+  out += `\n      x-padding-obfs-mode: ${obfsMode}`;
   if (xo.xPaddingKey) out += `\n      x-padding-key: "${xo.xPaddingKey}"`;
   if (xo.xPaddingHeader) out += `\n      x-padding-header: "${xo.xPaddingHeader}"`;
   if (xo.xPaddingPlacement) out += `\n      x-padding-placement: ${xo.xPaddingPlacement}`;
@@ -417,7 +418,7 @@ function parseVlessLink(link) {
       proxy.encryption = encryption;
     }
 
-    const packetEncoding = params.get('packetEncoding') || params.get('packet_encoding') || params.get('packet-encoding') || (network === 'xhttp' || flow.includes('vision') ? 'xudp' : '');
+    const packetEncoding = params.get('packetEncoding') || params.get('packet_encoding') || params.get('packet-encoding') || (flow.includes('vision') ? 'xudp' : '');
     if (packetEncoding) proxy.packetEncoding = packetEncoding;
 
     return proxy;
@@ -1032,7 +1033,7 @@ function normalizeJsonProxy(item, fallbackName = '') {
       proxy.grpcOpts = { grpcServiceName: trans.service_name || trans.serviceName || item.serviceName || '' };
     }
     if (encryption && encryption !== 'none') proxy.encryption = encryption;
-    const pktEnc = item.packet_encoding || item.packetEncoding || (net === 'xhttp' || flow.includes('vision') ? 'xudp' : '');
+    const pktEnc = item.packet_encoding || item.packetEncoding || (flow.includes('vision') ? 'xudp' : '');
     if (pktEnc) proxy.packetEncoding = pktEnc;
     return proxy;
   }
@@ -1406,10 +1407,10 @@ function serializeProxyToClash(p) {
     if (p.realityOpts) {
       res += `\n    reality-opts:\n      public-key: ${p.realityOpts.publicKey}`;
       if (p.realityOpts.shortId) res += `\n      short-id: ${p.realityOpts.shortId}`;
-      if (p.realityOpts.spiderX) res += `\n      spider-x: ${p.realityOpts.spiderX}`;
     }
+    const vlessNet = p.network || 'tcp';
+    res += `\n    network: ${vlessNet}`;
     if (p.network) {
-      res += `\n    network: ${p.network}`;
       if (p.network === 'ws' && p.wsOpts) {
         res += `\n    ws-opts:\n      path: "${p.wsOpts.path || '/'}"`;
         if (p.wsOpts.v2rayHttpUpgrade) res += `\n      v2ray-http-upgrade: true`;
