@@ -1548,7 +1548,7 @@ function decodeSublinkPayload(rawBody) {
         text.startsWith('{') ||
         text.startsWith('[') ||
         /\[interface\]/i.test(text) ||
-        /^(vless|vmess|trojan|ss|hysteria2|hy2|tuic|wireguard|masque|socks[45]?|anytls):\/\//im.test(text)
+        /^(vless|vmess|trojan|ss|ssr|hysteria|hysteria2|hy2|hysteria2\+realm|hy2\+realm|tuic|wireguard|masque|socks[45]?|anytls|mierus):\/\//im.test(text)
     ) {
         return text;
     }
@@ -1560,7 +1560,7 @@ function decodeSublinkPayload(rawBody) {
             (decoded.startsWith('{') ||
                 decoded.startsWith('[') ||
                 /\[interface\]/i.test(decoded) ||
-                /(vless|vmess|trojan|ss|hysteria2|hy2|tuic|wireguard|masque|socks[45]?|anytls):\/\//i.test(decoded))
+                /(vless|vmess|trojan|ss|ssr|hysteria|hysteria2|hy2|hysteria2\+realm|hy2\+realm|tuic|wireguard|masque|socks[45]?|anytls|mierus):\/\//i.test(decoded))
         ) {
             return decoded.trim();
         }
@@ -2370,6 +2370,108 @@ function serializeXhttpOpts(xo) {
     return out;
 }
 
+function parseBoolStrict(val) {
+    if (val === undefined || val === null || val === '') return undefined;
+    const s = String(val).trim().toLowerCase();
+    if (s === 'true' || s === '1') return true;
+    if (s === 'false' || s === '0') return false;
+    return undefined;
+}
+
+function splitHysteria2Ports(line) {
+    const schemeIdx = line.indexOf('://');
+    if (schemeIdx < 0) return { normalized: line, ports: '' };
+    const head = line.slice(0, schemeIdx + 3);
+    const rest = line.slice(schemeIdx + 3);
+    const tailIdx = rest.search(/[/?#]/);
+    const authFull = tailIdx >= 0 ? rest.slice(0, tailIdx) : rest;
+    const tail = tailIdx >= 0 ? rest.slice(tailIdx) : '';
+    const atIdx = authFull.lastIndexOf('@');
+    const userinfo = atIdx >= 0 ? authFull.slice(0, atIdx + 1) : '';
+    const hostPort = atIdx >= 0 ? authFull.slice(atIdx + 1) : authFull;
+    const bracketEnd = hostPort.lastIndexOf(']');
+    const colonIdx = hostPort.indexOf(':', bracketEnd >= 0 ? bracketEnd : 0);
+    if (colonIdx < 0) return { normalized: line, ports: '' };
+    const host = hostPort.slice(0, colonIdx);
+    const ports = hostPort.slice(colonIdx + 1);
+    if (!/[,-]/.test(ports)) return { normalized: line, ports: '' };
+    const first = ports.split(/[,-]/)[0];
+    if (!first) return { normalized: line, ports: '' };
+    return { normalized: `${head}${userinfo}${host}:${first}${tail}`, ports };
+}
+
+function buildHttpOpts(rawPath, rawHost, method = '') {
+    const paths = rawPath ? String(rawPath).split(',').map(s => s.trim()).filter(Boolean) : ['/'];
+    const opts = { method: method || 'GET', path: paths.length ? paths : ['/'] };
+    if (rawHost) {
+        const hosts = String(rawHost).split(',').map(s => s.trim()).filter(Boolean);
+        if (hosts.length) opts.headers = { Host: hosts };
+    }
+    return opts;
+}
+
+function serializeHttpOpts(ho) {
+    let out = `\n    http-opts:`;
+    if (ho.method) out += `\n      method: ${ho.method}`;
+    const paths = (ho.path && ho.path.length) ? ho.path : ['/'];
+    out += `\n      path: [${paths.map(p => `"${p}"`).join(', ')}]`;
+    if (ho.headers && ho.headers.Host && ho.headers.Host.length) {
+        out += `\n      headers:\n        Host: [${ho.headers.Host.map(h => `"${h}"`).join(', ')}]`;
+    }
+    return out;
+}
+
+function buildWsOptsShared(rawPath, host, isHttpUpgrade, queryParams = null) {
+    let path = rawPath || '/';
+    let edStr = queryParams ? (queryParams.get('ed') || '') : '';
+    let ehStr = queryParams ? (queryParams.get('eh') || '') : '';
+    if ((!edStr || !ehStr) && path.includes('?')) {
+        try {
+            const uPath = new URL('http://dummy' + (path.startsWith('/') ? path : '/' + path));
+            if (!edStr && uPath.searchParams.has('ed')) {
+                edStr = uPath.searchParams.get('ed') || '';
+                uPath.searchParams.delete('ed');
+            }
+            if (!ehStr && uPath.searchParams.has('eh')) {
+                ehStr = uPath.searchParams.get('eh') || '';
+                uPath.searchParams.delete('eh');
+            }
+            const remaining = uPath.searchParams.toString();
+            path = uPath.pathname + (remaining ? `?${remaining}` : '');
+        } catch (e) {}
+    }
+    const wsOpts = { path: path || '/' };
+    if (isHttpUpgrade) wsOpts.v2rayHttpUpgrade = true;
+    if (host) wsOpts.headers = { Host: host };
+    if (edStr !== '') {
+        const med = parseInt(edStr, 10);
+        if (!isNaN(med)) {
+            if (isHttpUpgrade) {
+                wsOpts.v2rayHttpUpgradeFastOpen = true;
+            } else {
+                wsOpts.maxEarlyData = med;
+                wsOpts.earlyDataHeaderName = 'Sec-WebSocket-Protocol';
+            }
+        }
+    }
+    if (ehStr) {
+        wsOpts.earlyDataHeaderName = ehStr;
+    }
+    return wsOpts;
+}
+
+function serializeWsOpts(wsOpts) {
+    let out = `\n    ws-opts:\n      path: "${wsOpts.path || '/'}"`;
+    if (wsOpts.v2rayHttpUpgrade) out += `\n      v2ray-http-upgrade: true`;
+    if (wsOpts.v2rayHttpUpgradeFastOpen) out += `\n      v2ray-http-upgrade-fast-open: true`;
+    if (wsOpts.maxEarlyData !== undefined) out += `\n      max-early-data: ${wsOpts.maxEarlyData}`;
+    if (wsOpts.earlyDataHeaderName) out += `\n      early-data-header-name: ${wsOpts.earlyDataHeaderName}`;
+    if (wsOpts.headers && wsOpts.headers.Host) {
+        out += `\n      headers:\n        Host: "${wsOpts.headers.Host}"`;
+    }
+    return out;
+}
+
 // 2. VLESS Parser
 function parseVlessLink(link) {
     try {
@@ -2433,12 +2535,19 @@ function parseVlessLink(link) {
             if (echConfig) proxy.echOpts = { enable: true, config: echConfig };
         }
 
-        if (security === 'reality') {
-            proxy.realityOpts = {
-                publicKey: pbk,
-                shortId: sid
-            };
-            if (spx) proxy.realityOpts.spiderX = spx;
+        if (security === 'reality' || pbk) {
+            proxy.tls = true;
+            if (!proxy.servername && (sni || host || server)) proxy.servername = sni || host || server;
+            if (!proxy.clientFingerprint) proxy.clientFingerprint = fp || 'chrome';
+            if (pbk) {
+                proxy.realityOpts = {
+                    publicKey: pbk,
+                    shortId: sid
+                };
+                const pq = parseBoolStrict(params.get('support-x25519mlkem768'));
+                if (pq !== undefined) proxy.realityOpts.supportX25519mlkem768 = pq;
+                if (spx) proxy.realityOpts.spiderX = spx;
+            }
         }
 
         if (alpn) {
@@ -2451,13 +2560,7 @@ function parseVlessLink(link) {
 
         if (network === 'ws' || network === 'httpupgrade') {
             proxy.network = 'ws';
-            proxy.wsOpts = {
-                path: path || '/'
-            };
-            if (network === 'httpupgrade') proxy.wsOpts.v2rayHttpUpgrade = true;
-            if (host) {
-                proxy.wsOpts.headers = { Host: host };
-            }
+            proxy.wsOpts = buildWsOptsShared(path, host, network === 'httpupgrade', params);
         } else if (network === 'grpc') {
             proxy.network = 'grpc';
             if (serviceName || path) {
@@ -2474,15 +2577,7 @@ function parseVlessLink(link) {
             if (isTls && !proxy.alpn) {
                 proxy.alpn = ['h2'];
             }
-        } else if (network === 'http') {
-            proxy.network = 'http';
-            proxy.httpOpts = {
-                path: [path || '/']
-            };
-            if (host) {
-                proxy.httpOpts.headers = { Host: [host] };
-            }
-        } else if (network === 'h2') {
+        } else if (network === 'http' || network === 'h2') {
             proxy.network = 'h2';
             proxy.h2Opts = {
                 path: path || '/'
@@ -2492,16 +2587,8 @@ function parseVlessLink(link) {
             }
         } else if (network === 'tcp') {
             if (params.get('headerType') === 'http') {
-                proxy.network = 'tcp';
-                proxy.tcpOpts = {
-                    header: {
-                        type: 'http',
-                        request: {
-                            path: [path || '/'],
-                            headers: host ? { Host: [host] } : undefined
-                        }
-                    }
-                };
+                proxy.network = 'http';
+                proxy.httpOpts = buildHttpOpts(path, host, params.get('method') || '');
             }
         }
 
@@ -2555,13 +2642,20 @@ function parseVmessStdLink(link) {
             udp: true
         };
 
-        if (security === 'tls') {
+        const pbk = params.get('pbk') || '';
+        const sid = params.get('sid') || '';
+        if (security === 'tls' || security === 'reality' || pbk) {
             proxy.tls = true;
             proxy.servername = sni || host || server;
-            if (fp) proxy.clientFingerprint = fp;
+            proxy.clientFingerprint = fp || 'chrome';
             if (pinSha256) proxy.fingerprint = pinSha256;
             if (nameCertVerify) proxy.nameCertVerify = nameCertVerify;
             if (echConfig) proxy.echOpts = { enable: true, config: echConfig };
+            if (pbk) {
+                proxy.realityOpts = { publicKey: pbk, shortId: sid };
+                const pq = parseBoolStrict(params.get('support-x25519mlkem768'));
+                if (pq !== undefined) proxy.realityOpts.supportX25519mlkem768 = pq;
+            }
         }
         if (alpn) proxy.alpn = alpn.split(',').map(s => s.trim()).filter(Boolean);
         if (params.get('allowInsecure') === '1' || params.get('insecure') === '1') {
@@ -2570,9 +2664,7 @@ function parseVmessStdLink(link) {
 
         if (net === 'ws' || net === 'httpupgrade') {
             proxy.network = 'ws';
-            proxy.wsOpts = { path: path || '/' };
-            if (net === 'httpupgrade') proxy.wsOpts.v2rayHttpUpgrade = true;
-            if (host) proxy.wsOpts.headers = { Host: host };
+            proxy.wsOpts = buildWsOptsShared(path, host, net === 'httpupgrade', params);
         } else if (net === 'grpc') {
             proxy.network = 'grpc';
             if (serviceName || path) proxy.grpcOpts = { grpcServiceName: serviceName || path };
@@ -2589,14 +2681,13 @@ function parseVmessStdLink(link) {
                 mode: params.get('mode') || '',
                 xPaddingBytes: params.get('xPaddingBytes') || params.get('x_padding_bytes') || ''
             }, extraObj, server);
-        } else if (net === 'h2') {
+        } else if (net === 'h2' || net === 'http') {
             proxy.network = 'h2';
             proxy.h2Opts = { path: path || '/' };
             if (host) proxy.h2Opts.host = [host];
-        } else if (net === 'http') {
+        } else if (net === 'tcp' && params.get('headerType') === 'http') {
             proxy.network = 'http';
-            proxy.httpOpts = { path: [path || '/'] };
-            if (host) proxy.httpOpts.headers = { Host: [host] };
+            proxy.httpOpts = buildHttpOpts(path, host, params.get('method') || '');
         }
 
         const pktEnc = params.get('packetEncoding') || params.get('packet_encoding') || '';
@@ -2657,13 +2748,7 @@ function parseVmessLink(link) {
 
         if (net === 'ws' || net === 'httpupgrade') {
             proxy.network = 'ws';
-            proxy.wsOpts = {
-                path: data.path || '/'
-            };
-            if (net === 'httpupgrade') proxy.wsOpts.v2rayHttpUpgrade = true;
-            if (data.host) {
-                proxy.wsOpts.headers = { Host: data.host };
-            }
+            proxy.wsOpts = buildWsOptsShared(data.path || '/', data.host || '', net === 'httpupgrade', null);
         } else if (net === 'grpc') {
             proxy.network = 'grpc';
             const sName = data.path || data.serviceName;
@@ -2680,13 +2765,16 @@ function parseVmessLink(link) {
             if (data.xPaddingBytes || data.x_padding_bytes) {
                 proxy.xhttpOpts.xPaddingBytes = data.xPaddingBytes || data.x_padding_bytes;
             }
-        } else if (net === 'h2' || net === 'http') {
+        } else if (data.type === 'http') {
             proxy.network = 'http';
-            proxy.httpOpts = {
-                path: [data.path || '/']
+            proxy.httpOpts = buildHttpOpts(data.path, data.host, '');
+        } else if (net === 'h2' || net === 'http') {
+            proxy.network = 'h2';
+            proxy.h2Opts = {
+                path: data.path || '/'
             };
             if (data.host) {
-                proxy.httpOpts.headers = { Host: [data.host] };
+                proxy.h2Opts.host = [data.host];
             }
         }
 
@@ -2742,13 +2830,7 @@ function parseTrojanLink(link) {
 
         if (network === 'ws' || network === 'httpupgrade') {
             proxy.network = 'ws';
-            proxy.wsOpts = {
-                path: path || '/'
-            };
-            if (network === 'httpupgrade') proxy.wsOpts.v2rayHttpUpgrade = true;
-            if (host) {
-                proxy.wsOpts.headers = { Host: host };
-            }
+            proxy.wsOpts = buildWsOptsShared(path, host, network === 'httpupgrade', params);
         } else if (network === 'grpc') {
             proxy.network = 'grpc';
             if (serviceName || path) {
@@ -2789,6 +2871,7 @@ function parseShadowsocksLink(link) {
         let port = 8388;
         let plugin = '';
         let pluginOpts = null;
+        let udpOverTcp = false;
 
         if (body.includes('@')) {
             // SIP002 format: ss://base64(method:password)@host:port/?plugin=...
@@ -2804,6 +2887,7 @@ function parseShadowsocksLink(link) {
             const parsedHost = new URL('http://' + hostPortUrl);
             server = parsedHost.hostname;
             port = parseInt(parsedHost.port) || 8388;
+            udpOverTcp = parsedHost.searchParams.get('udp-over-tcp') === 'true' || parsedHost.searchParams.get('uot') === '1';
 
             const pluginParam = parsedHost.searchParams.get('plugin');
             if (pluginParam) {
@@ -2850,6 +2934,7 @@ function parseShadowsocksLink(link) {
                 proxy.plugin = plugin;
                 if (pluginOpts) proxy.pluginOpts = pluginOpts;
             }
+            if (udpOverTcp) proxy.udpOverTcp = true;
             return proxy;
         }
         return null;
@@ -2858,13 +2943,90 @@ function parseShadowsocksLink(link) {
     }
 }
 
-// 6. Hysteria2 Parser
+// 5b. ShadowsocksR Parser (ssr://base64(host:port:protocol:method:obfs:b64pass/?...))
+function parseSsrLink(link) {
+    try {
+        const body = link.replace(/^ssr:\/\//i, '').trim();
+        const decoded = base64DecodeUnicode(body);
+        if (!decoded) return null;
+        const cutIdx = decoded.indexOf('/?');
+        const before = cutIdx >= 0 ? decoded.slice(0, cutIdx) : decoded;
+        const after = cutIdx >= 0 ? decoded.slice(cutIdx + 2) : '';
+        const parts = before.split(':');
+        if (parts.length !== 6) return null;
+
+        const [server, portStr, protocol, cipher, obfs, b64Pass] = parts;
+        const port = parseInt(portStr, 10) || 8388;
+        const password = base64DecodeUnicode(b64Pass);
+        const qp = new URLSearchParams(after);
+        const remarks = qp.get('remarks') ? base64DecodeUnicode(qp.get('remarks')) : '';
+        const obfsParam = qp.get('obfsparam') ? base64DecodeUnicode(qp.get('obfsparam')) : '';
+        const protocolParam = qp.get('protoparam') ? base64DecodeUnicode(qp.get('protoparam')) : '';
+
+        const proxy = {
+            type: 'ssr',
+            name: remarks || `SSR ${server}:${port}`,
+            server,
+            port,
+            cipher,
+            password,
+            obfs,
+            protocol,
+            udp: true
+        };
+        if (obfsParam) proxy.obfsParam = obfsParam;
+        if (protocolParam) proxy.protocolParam = protocolParam;
+        return proxy;
+    } catch (e) {
+        return null;
+    }
+}
+
+// 6. Hysteria v1 Parser (hysteria://host:port?auth=...&upmbps=...&downmbps=...)
+function parseHysteriaV1Link(link) {
+    try {
+        const u = new URL(link);
+        const server = u.hostname;
+        const port = parseInt(u.port, 10) || 443;
+        if (!server) return null;
+        const hash = u.hash ? decodeURIComponent(u.hash.slice(1)) : '';
+        const params = u.searchParams;
+
+        const proxy = {
+            type: 'hysteria',
+            name: hash || `Hysteria ${server}:${port}`,
+            server,
+            port,
+            authStr: params.get('auth') || '',
+            protocol: params.get('protocol') || '',
+            up: params.get('up') || params.get('upmbps') || '',
+            down: params.get('down') || params.get('downmbps') || ''
+        };
+        const sni = params.get('peer') || params.get('sni') || '';
+        const obfs = params.get('obfs') || '';
+        const alpn = params.get('alpn') || '';
+        if (sni) proxy.sni = sni;
+        if (obfs) proxy.obfs = obfs;
+        if (alpn) proxy.alpn = alpn.split(',').map(s => s.trim()).filter(Boolean);
+        if (params.get('insecure') === '1' || params.get('insecure') === 'true' || params.get('allowInsecure') === '1') {
+            proxy.skipCertVerify = true;
+        }
+        return proxy;
+    } catch (e) {
+        return null;
+    }
+}
+
+// 6b. Hysteria2 & Hysteria2+Realm Parser
 function parseHysteria2Link(link) {
     try {
-        const normalized = link.replace(/^hy2:\/\//i, 'hysteria2://');
+        const realmMode = /^(?:hysteria2|hy2)\+realm:\/\//i.test(link);
+        let normalized = link.replace(/^(?:hysteria2|hy2)(?:\+realm)?:\/\//i, 'hysteria2://');
+        const splitRes = splitHysteria2Ports(normalized);
+        normalized = splitRes.normalized;
         const u = new URL(normalized);
-        const password = decodeURIComponent(u.username);
-        const server = u.hostname;
+        const userToken = decodeURIComponent(u.username || '');
+        const server = (u.hostname || '').replace(/^\[|\]$/g, '');
         const port = parseInt(u.port) || 443;
         const hash = u.hash ? decodeURIComponent(u.hash.slice(1)) : '';
         const params = u.searchParams;
@@ -2872,14 +3034,15 @@ function parseHysteria2Link(link) {
         const sni = params.get('sni') || '';
         const obfs = params.get('obfs') || '';
         const obfsPassword = params.get('obfs-password') || params.get('obfs_password') || '';
-        const insecure = params.get('insecure') === '1' || params.get('allowInsecure') === '1';
-        const mport = params.get('mport') || '';
+        const insecure = params.get('insecure') === '1' || params.get('insecure') === 'true' || params.get('allowInsecure') === '1';
+        const mport = splitRes.ports || params.get('mport') || '';
         const pinSha256 = params.get('pinSHA256') || params.get('pcs') || '';
         const nameCertVerify = params.get('vcn') || '';
         const echConfig = params.get('ech') || '';
         const alpn = params.get('alpn') || '';
         const minPkt = params.get('minPacketSize') || params.get('obfs-min-packet-size') || '';
         const maxPkt = params.get('maxPacketSize') || params.get('obfs-max-packet-size') || '';
+        const password = realmMode ? (params.get('auth') || '') : userToken;
 
         const proxy = {
             type: 'hysteria2',
@@ -2888,6 +3051,20 @@ function parseHysteria2Link(link) {
             port,
             password
         };
+
+        if (params.get('up')) proxy.up = params.get('up');
+        if (params.get('down')) proxy.down = params.get('down');
+        if (realmMode) {
+            const realmId = decodeURIComponent((u.pathname || '').replace(/^\//, ''));
+            const stunServers = params.getAll('stun').filter(Boolean);
+            proxy.realmOpts = {
+                enable: true,
+                serverUrl: `https://${u.host}`,
+                token: userToken,
+                realmId,
+                stunServers
+            };
+        }
 
         if (mport) proxy.ports = mport;
         if (sni) proxy.sni = sni;
@@ -2923,11 +3100,13 @@ function parseTuicLink(link) {
         const params = u.searchParams;
 
         const sni = params.get('sni') || '';
-        const alpn = params.get('alpn') ? params.get('alpn').split(',') : ['h3'];
+        const alpn = params.get('alpn') ? params.get('alpn').split(',').map(s => s.trim()).filter(Boolean) : ['h3'];
         const cc = params.get('congestion_control') || params.get('cc') || 'bbr';
         const udpRelayMode = params.get('udp_relay_mode') || 'native';
+        const disableSni = params.get('disable_sni') === '1' || params.get('disable_sni') === 'true';
+        const skipCertVerify = params.get('allow_insecure') === '1' || params.get('allowInsecure') === '1' || params.get('insecure') === '1';
 
-        return {
+        const proxy = {
             type: 'tuic',
             name: hash || `TUIC ${server}:${port}`,
             server,
@@ -2939,6 +3118,9 @@ function parseTuicLink(link) {
             congestionController: cc,
             udpRelayMode
         };
+        if (disableSni) proxy.disableSni = true;
+        if (skipCertVerify) proxy.skipCertVerify = true;
+        return proxy;
     } catch (e) {
         return null;
     }
@@ -3098,7 +3280,7 @@ function parseAnyTlsLink(link) {
         const sni = params.get('sni') || '';
         const fp = params.get('fp') || '';
         const alpn = params.get('alpn') || '';
-        const pinSha256 = params.get('pinSHA256') || params.get('pcs') || '';
+        const pinSha256 = params.get('pinSHA256') || params.get('pcs') || params.get('hpkp') || '';
         const nameCertVerify = params.get('vcn') || '';
         const echConfig = params.get('ech') || '';
         const insecure = params.get('insecure') === '1' || params.get('allowInsecure') === '1';
@@ -3113,6 +3295,56 @@ function parseAnyTlsLink(link) {
         return proxy;
     } catch (e) {
         return null;
+    }
+}
+
+// 12. Mieru URI Parser (mierus://user:pass@host?port=...&protocol=...&profile=...)
+function parseMieruLinks(link) {
+    try {
+        const u = new URL(link);
+        const server = u.hostname;
+        if (!server) return [];
+        const username = decodeURIComponent(u.username || '');
+        const password = decodeURIComponent(u.password || '');
+        const params = u.searchParams;
+        const hash = u.hash ? decodeURIComponent(u.hash.slice(1)) : '';
+        const baseName = hash || params.get('profile') || server;
+        const multiplexing = params.get('multiplexing') || '';
+        const handshakeMode = params.get('handshake-mode') || '';
+        const trafficPattern = params.get('traffic-pattern') || '';
+
+        const portList = params.getAll('port');
+        const protocolList = params.getAll('protocol');
+        if (!portList.length || portList.length !== protocolList.length) return [];
+
+        const results = [];
+        for (let i = 0; i < portList.length; i++) {
+            const rawPort = portList[i];
+            const transport = protocolList[i];
+            const item = {
+                type: 'mieru',
+                name: `${baseName}:${rawPort}/${transport}`,
+                server,
+                transport,
+                udp: true,
+                username,
+                password
+            };
+            if (rawPort.includes('-')) {
+                item.portRange = rawPort;
+            } else {
+                const portNum = parseInt(rawPort, 10);
+                if (isNaN(portNum)) continue;
+                item.port = portNum;
+            }
+            if (multiplexing) item.multiplexing = multiplexing;
+            if (handshakeMode) item.handshakeMode = handshakeMode;
+            if (trafficPattern) item.trafficPattern = trafficPattern;
+            results.push(item);
+        }
+        return results;
+    } catch (e) {
+        return [];
     }
 }
 
@@ -3459,7 +3691,7 @@ function parseUniversalConfigs(rawText) {
         text.startsWith('{') ||
         text.startsWith('[') ||
         /\[interface\]/i.test(text) ||
-        /^(vless|vmess|trojan|ss|hysteria2|hy2|tuic|wireguard|masque|socks[45]?|anytls):\/\//im.test(text) ||
+        /^(vless|vmess|trojan|ss|ssr|hysteria|hysteria2|hy2|hysteria2\+realm|hy2\+realm|tuic|wireguard|masque|socks[45]?|anytls|mierus):\/\//im.test(text) ||
         text.includes('<ca>') ||
         text.includes('dev tun');
     if (!hasPlainDirectives) {
@@ -3471,7 +3703,7 @@ function parseUniversalConfigs(rawText) {
                 (decoded.trim().startsWith('{') ||
                     decoded.trim().startsWith('[') ||
                     /\[interface\]/i.test(decoded) ||
-                    /(vless|vmess|trojan|ss|hysteria2|hy2|tuic|wireguard|masque|socks[45]?|anytls):\/\//i.test(decoded))
+                    /(vless|vmess|trojan|ss|ssr|hysteria|hysteria2|hy2|hysteria2\+realm|hy2\+realm|tuic|wireguard|masque|socks[45]?|anytls|mierus):\/\//i.test(decoded))
             ) {
                 text = decoded.trim();
             }
@@ -3560,7 +3792,13 @@ function parseUniversalConfigs(rawText) {
         } else if (trimmed.startsWith('ss://')) {
             const parsed = parseShadowsocksLink(trimmed);
             if (parsed) results.push(parsed);
-        } else if (trimmed.startsWith('hysteria2://') || trimmed.startsWith('hy2://')) {
+        } else if (trimmed.startsWith('ssr://')) {
+            const parsed = parseSsrLink(trimmed);
+            if (parsed) results.push(parsed);
+        } else if (/^hysteria:\/\//i.test(trimmed)) {
+            const parsed = parseHysteriaV1Link(trimmed);
+            if (parsed) results.push(parsed);
+        } else if (/^(?:hysteria2|hy2)(?:\+realm)?:\/\//i.test(trimmed)) {
             const parsed = parseHysteria2Link(trimmed);
             if (parsed) results.push(parsed);
         } else if (trimmed.startsWith('tuic://')) {
@@ -3578,6 +3816,8 @@ function parseUniversalConfigs(rawText) {
         } else if (trimmed.startsWith('anytls://')) {
             const parsed = parseAnyTlsLink(trimmed);
             if (parsed) results.push(parsed);
+        } else if (/^mierus:\/\//i.test(trimmed)) {
+            parseMieruLinks(trimmed).forEach(m => results.push(m));
         }
     }
 
@@ -3697,32 +3937,22 @@ function serializeProxyToClash(p) {
         if (p.realityOpts) {
             res += `\n    reality-opts:
       public-key: ${p.realityOpts.publicKey}`;
-            if (p.realityOpts.shortId) res += `\n      short-id: ${p.realityOpts.shortId}`;
+            if (p.realityOpts.shortId !== undefined && p.realityOpts.shortId !== '') res += `\n      short-id: ${p.realityOpts.shortId}`;
+            if (p.realityOpts.supportX25519mlkem768 !== undefined) res += `\n      support-x25519mlkem768: ${p.realityOpts.supportX25519mlkem768}`;
         }
 
         const vlessNet = p.network || 'tcp';
         res += `\n    network: ${vlessNet}`;
         if (vlessNet) {
             if (vlessNet === 'ws' && p.wsOpts) {
-                res += `\n    ws-opts:
-      path: "${p.wsOpts.path || '/'}"`;
-                if (p.wsOpts.v2rayHttpUpgrade) res += `\n      v2ray-http-upgrade: true`;
-                if (p.wsOpts.headers && p.wsOpts.headers.Host) {
-                    res += `\n      headers:
-        Host: "${p.wsOpts.headers.Host}"`;
-                }
+                res += serializeWsOpts(p.wsOpts);
             } else if (p.network === 'grpc' && p.grpcOpts) {
                 res += `\n    grpc-opts:
       grpc-service-name: "${p.grpcOpts.grpcServiceName || ''}"`;
             } else if (p.network === 'xhttp' && p.xhttpOpts) {
                 res += serializeXhttpOpts(p.xhttpOpts);
             } else if (p.network === 'http' && p.httpOpts) {
-                res += `\n    http-opts:
-      path: ["${(p.httpOpts.path && p.httpOpts.path[0]) || '/'}"]`;
-                if (p.httpOpts.headers && p.httpOpts.headers.Host) {
-                    res += `\n      headers:
-        Host: ["${p.httpOpts.headers.Host[0]}"]`;
-                }
+                res += serializeHttpOpts(p.httpOpts);
             } else if (p.network === 'h2' && p.h2Opts) {
                 res += `\n    h2-opts:
       path: "${p.h2Opts.path || '/'}"`;
@@ -3768,17 +3998,16 @@ function serializeProxyToClash(p) {
             const alpnList = Array.isArray(p.alpn) ? p.alpn : p.alpn.split(',').map(s => s.trim());
             res += `\n    alpn: [${alpnList.map(a => `"${a}"`).join(', ')}]`;
         }
+        if (p.realityOpts) {
+            res += `\n    reality-opts:\n      public-key: ${p.realityOpts.publicKey}`;
+            if (p.realityOpts.shortId !== undefined && p.realityOpts.shortId !== '') res += `\n      short-id: ${p.realityOpts.shortId}`;
+            if (p.realityOpts.supportX25519mlkem768 !== undefined) res += `\n      support-x25519mlkem768: ${p.realityOpts.supportX25519mlkem768}`;
+        }
 
         if (p.network) {
             res += `\n    network: ${p.network}`;
             if (p.network === 'ws' && p.wsOpts) {
-                res += `\n    ws-opts:
-      path: "${p.wsOpts.path || '/'}"`;
-                if (p.wsOpts.v2rayHttpUpgrade) res += `\n      v2ray-http-upgrade: true`;
-                if (p.wsOpts.headers && p.wsOpts.headers.Host) {
-                    res += `\n      headers:
-        Host: "${p.wsOpts.headers.Host}"`;
-                }
+                res += serializeWsOpts(p.wsOpts);
             } else if (p.network === 'grpc' && p.grpcOpts) {
                 res += `\n    grpc-opts:
       grpc-service-name: "${p.grpcOpts.grpcServiceName || ''}"`;
@@ -3790,10 +4019,7 @@ function serializeProxyToClash(p) {
                     res += `\n      host: ["${p.h2Opts.host[0]}"]`;
                 }
             } else if (p.network === 'http' && p.httpOpts) {
-                res += `\n    http-opts:\n      path: ["${(p.httpOpts.path && p.httpOpts.path[0]) || '/'}"]`;
-                if (p.httpOpts.headers && p.httpOpts.headers.Host) {
-                    res += `\n      headers:\n        Host: ["${p.httpOpts.headers.Host[0]}"]`;
-                }
+                res += serializeHttpOpts(p.httpOpts);
             }
         }
 
@@ -3830,13 +4056,7 @@ function serializeProxyToClash(p) {
         if (p.network) {
             res += `\n    network: ${p.network}`;
             if (p.network === 'ws' && p.wsOpts) {
-                res += `\n    ws-opts:
-      path: "${p.wsOpts.path || '/'}"`;
-                if (p.wsOpts.v2rayHttpUpgrade) res += `\n      v2ray-http-upgrade: true`;
-                if (p.wsOpts.headers && p.wsOpts.headers.Host) {
-                    res += `\n      headers:
-        Host: "${p.wsOpts.headers.Host}"`;
-                }
+                res += serializeWsOpts(p.wsOpts);
             } else if (p.network === 'grpc' && p.grpcOpts) {
                 res += `\n    grpc-opts:
       grpc-service-name: "${p.grpcOpts.grpcServiceName || ''}"`;
@@ -3848,10 +4068,7 @@ function serializeProxyToClash(p) {
                     res += `\n      host: ["${p.h2Opts.host[0]}"]`;
                 }
             } else if (p.network === 'http' && p.httpOpts) {
-                res += `\n    http-opts:\n      path: ["${(p.httpOpts.path && p.httpOpts.path[0]) || '/'}"]`;
-                if (p.httpOpts.headers && p.httpOpts.headers.Host) {
-                    res += `\n      headers:\n        Host: ["${p.httpOpts.headers.Host[0]}"]`;
-                }
+                res += serializeHttpOpts(p.httpOpts);
             }
         }
 
@@ -3880,6 +4097,41 @@ function serializeProxyToClash(p) {
                 }
             }
         }
+        if (p.udpOverTcp) res += `\n    udp-over-tcp: true`;
+        return res;
+    }
+
+    if (p.type === 'ssr') {
+        let res = `  - name: "${p.name}"
+    type: ssr
+    server: ${p.server}
+    port: ${p.port}
+    cipher: ${p.cipher}
+    password: "${p.password}"
+    obfs: ${p.obfs}
+    protocol: ${p.protocol}
+    udp: ${p.udp !== false}`;
+        if (p.obfsParam) res += `\n    obfs-param: "${p.obfsParam}"`;
+        if (p.protocolParam) res += `\n    protocol-param: "${p.protocolParam}"`;
+        return res;
+    }
+
+    if (p.type === 'hysteria') {
+        let res = `  - name: "${p.name}"
+    type: hysteria
+    server: ${p.server}
+    port: ${p.port}`;
+        if (p.sni) res += `\n    sni: ${p.sni}`;
+        if (p.obfs) res += `\n    obfs: ${p.obfs}`;
+        if (p.alpn && p.alpn.length) {
+            const alpnList = Array.isArray(p.alpn) ? p.alpn : p.alpn.split(',').map(s => s.trim());
+            res += `\n    alpn: [${alpnList.map(a => `"${a}"`).join(', ')}]`;
+        }
+        if (p.authStr) res += `\n    auth-str: "${p.authStr}"`;
+        if (p.protocol) res += `\n    protocol: ${p.protocol}`;
+        if (p.up) res += `\n    up: "${p.up}"`;
+        if (p.down) res += `\n    down: "${p.down}"`;
+        if (p.skipCertVerify) res += `\n    skip-cert-verify: true`;
         return res;
     }
 
@@ -3887,11 +4139,12 @@ function serializeProxyToClash(p) {
         let res = `  - name: "${p.name}"
     type: hysteria2
     server: ${p.server}
-    port: ${p.port}
-    password: ${p.password}`;
-
+    port: ${p.port}`;
+        if (p.password) res += `\n    password: "${p.password}"`;
         if (p.ports) res += `\n    ports: ${p.ports}`;
         if (p.sni) res += `\n    sni: ${p.sni}`;
+        if (p.up) res += `\n    up: "${p.up}"`;
+        if (p.down) res += `\n    down: "${p.down}"`;
         if (p.nameCertVerify) res += `\n    name-cert-verify: ${p.nameCertVerify}`;
         if (p.fingerprint) res += `\n    fingerprint: "${p.fingerprint}"`;
         if (p.skipCertVerify) res += `\n    skip-cert-verify: true`;
@@ -3909,6 +4162,14 @@ function serializeProxyToClash(p) {
             if (p.obfsMinPacketSize !== undefined && !isNaN(p.obfsMinPacketSize)) res += `\n    obfs-min-packet-size: ${p.obfsMinPacketSize}`;
             if (p.obfsMaxPacketSize !== undefined && !isNaN(p.obfsMaxPacketSize)) res += `\n    obfs-max-packet-size: ${p.obfsMaxPacketSize}`;
         }
+        if (p.realmOpts && p.realmOpts.enable) {
+            res += `\n    realm-opts:\n      enable: true\n      server-url: "${p.realmOpts.serverUrl}"`;
+            if (p.realmOpts.token) res += `\n      token: "${p.realmOpts.token}"`;
+            if (p.realmOpts.realmId) res += `\n      realm-id: "${p.realmOpts.realmId}"`;
+            if (p.realmOpts.stunServers && p.realmOpts.stunServers.length) {
+                res += `\n      stun-servers: [${p.realmOpts.stunServers.map(s => `"${s}"`).join(', ')}]`;
+            }
+        }
         return res;
     }
 
@@ -3921,6 +4182,8 @@ function serializeProxyToClash(p) {
     password: ${p.password}`;
 
         if (p.sni) res += `\n    sni: ${p.sni}`;
+        if (p.disableSni) res += `\n    disable-sni: true`;
+        if (p.skipCertVerify) res += `\n    skip-cert-verify: true`;
         if (p.alpn) {
             const alpnList = Array.isArray(p.alpn) ? p.alpn.map(a => `"${a}"`).join(', ') : p.alpn;
             res += `\n    alpn: [${alpnList}]`;
@@ -3981,6 +4244,22 @@ function serializeProxyToClash(p) {
         if (p.alpn && p.alpn.length) {
             res += `\n    alpn: [${p.alpn.map(a => `"${a}"`).join(', ')}]`;
         }
+        return res;
+    }
+
+    if (p.type === 'mieru') {
+        let res = `  - name: "${p.name}"
+    type: mieru
+    server: ${p.server}`;
+        if (p.portRange) res += `\n    port-range: "${p.portRange}"`;
+        else res += `\n    port: ${p.port}`;
+        res += `\n    transport: ${p.transport}
+    udp: ${p.udp !== false}`;
+        if (p.username) res += `\n    username: "${p.username}"`;
+        if (p.password) res += `\n    password: "${p.password}"`;
+        if (p.multiplexing) res += `\n    multiplexing: ${p.multiplexing}`;
+        if (p.handshakeMode) res += `\n    handshake-mode: ${p.handshakeMode}`;
+        if (p.trafficPattern) res += `\n    traffic-pattern: "${p.trafficPattern}"`;
         return res;
     }
 

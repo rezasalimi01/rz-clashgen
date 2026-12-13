@@ -16,7 +16,7 @@ import base64
 import argparse
 import ipaddress
 from urllib.parse import urlparse, parse_qs, unquote
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 
 if sys.stdout.encoding != 'utf-8':
     try:
@@ -611,6 +611,98 @@ def _serialize_xhttp_opts(xo: Dict[str, Any]) -> str:
     return res
 
 
+def _qp(qs: Dict[str, List[str]], *keys: str, default: str = '') -> str:
+    """Return the first non-empty query parameter value matching any candidate key."""
+    for k in keys:
+        vals = qs.get(k)
+        if vals and vals[0]:
+            return vals[0]
+    return default
+
+
+def _parse_bool_strict(val: Any) -> Optional[bool]:
+    if isinstance(val, bool):
+        return val
+    if val is None or val == '':
+        return None
+    s = str(val).strip().lower()
+    if s in ('1', 'true', 'yes', 'on'):
+        return True
+    if s in ('0', 'false', 'no', 'off'):
+        return False
+    return None
+
+
+def _split_hysteria2_ports(link: str) -> Tuple[str, str]:
+    """Split host:port,range-list before urlparse to avoid ValueError on comma/dash ports."""
+    m = re.match(r'^([a-zA-Z0-9+.-]+://(?:[^@/?#]*@)?(?:\[[0-9a-fA-F:]+\]|[^:/?#]+)):([^/?#]+)(.*)$', link)
+    if not m:
+        return link, ''
+    prefix, port_part, suffix = m.groups()
+    if ',' not in port_part and '-' not in port_part and '/' not in port_part:
+        return link, ''
+    first_token = port_part.split(',', 1)[0].strip()
+    main_port = first_token.split('-', 1)[0].strip()
+    return f'{prefix}:{main_port}{suffix}', port_part
+
+
+def _build_ws_opts_shared(path: str, host: str, is_httpupgrade: bool, qs: Dict[str, List[str]]) -> Dict[str, Any]:
+    raw_path = path or '/'
+    clean_path = raw_path
+    path_ed = ''
+    path_eh = ''
+    if '?' in raw_path:
+        base_p, q_p = raw_path.split('?', 1)
+        p_qs = parse_qs(q_p, keep_blank_values=True)
+        if 'ed' in p_qs:
+            path_ed = p_qs.pop('ed', [''])[0]
+        if 'eh' in p_qs:
+            path_eh = p_qs.pop('eh', [''])[0]
+        rem_items = []
+        for k, vals in p_qs.items():
+            for v in vals:
+                rem_items.append(f'{k}={v}' if v != '' else k)
+        clean_path = f'{base_p}?{"&".join(rem_items)}' if rem_items else (base_p or '/')
+
+    opts: Dict[str, Any] = {'path': clean_path or '/'}
+    if is_httpupgrade:
+        opts['v2ray_http_upgrade'] = True
+
+    ed_raw = (qs.get('ed', ['']) if qs else [''])[0] or path_ed
+    eh_raw = (qs.get('eh', ['']) if qs else [''])[0] or path_eh
+    if ed_raw:
+        try:
+            ed_val = int(ed_raw)
+            if ed_val > 0:
+                if is_httpupgrade:
+                    opts['v2ray_http_upgrade_fast_open'] = True
+                else:
+                    opts['max_early_data'] = ed_val
+                    opts['early_data_header_name'] = eh_raw or 'Sec-WebSocket-Protocol'
+        except ValueError:
+            pass
+    if eh_raw and not opts.get('early_data_header_name') and not is_httpupgrade:
+        opts['early_data_header_name'] = eh_raw
+    if host:
+        opts['headers'] = {'Host': host}
+    return opts
+
+
+def _serialize_ws_opts(ws: Dict[str, Any]) -> str:
+    res = f'\n    ws-opts:\n      path: "{ws.get("path", "/")}"'
+    if ws.get('v2ray_http_upgrade'):
+        res += '\n      v2ray-http-upgrade: true'
+    if ws.get('v2ray_http_upgrade_fast_open'):
+        res += '\n      v2ray-http-upgrade-fast-open: true'
+    if ws.get('max_early_data') is not None:
+        res += f'\n      max-early-data: {ws["max_early_data"]}'
+    if ws.get('early_data_header_name'):
+        res += f'\n      early-data-header-name: "{ws["early_data_header_name"]}"'
+    if ws.get('headers'):
+        res += f'\n      headers:\n        Host: "{ws["headers"].get("Host", "")}"'
+    return res
+
+
 def parse_vless(link: str) -> Optional[Dict[str, Any]]:
     try:
         u = urlparse(link)
@@ -620,21 +712,21 @@ def parse_vless(link: str) -> Optional[Dict[str, Any]]:
         remark = unquote(u.fragment) if u.fragment else f"VLESS {server}:{port}"
         qs = parse_qs(u.query)
 
-        raw_net = (qs.get('type', ['']) or qs.get('network', ['']))[0].lower() or 'tcp'
+        raw_net = _qp(qs, 'type', 'network', default='tcp').lower()
         network = 'xhttp' if raw_net == 'splithttp' else raw_net
         security = qs.get('security', ['none'])[0].lower()
         flow = qs.get('flow', [''])[0]
         host = qs.get('host', [''])[0]
-        sni = (qs.get('sni', ['']) or qs.get('peer', ['']))[0] or host or server
+        sni = _qp(qs, 'sni', 'peer') or host or server
         fp = qs.get('fp', [''])[0]
         pbk = qs.get('pbk', [''])[0]
         sid = qs.get('sid', [''])[0]
         spx = qs.get('spx', [''])[0]
         path = qs.get('path', [''])[0]
-        service_name = (qs.get('serviceName', ['']) or qs.get('service_name', ['']))[0]
+        service_name = _qp(qs, 'serviceName', 'service_name')
         alpn = qs.get('alpn', [''])[0]
         encryption = qs.get('encryption', [''])[0]
-        pin_sha256 = (qs.get('pinSHA256', ['']) or qs.get('pcs', ['']))[0]
+        pin_sha256 = _qp(qs, 'pinSHA256', 'pcs')
         name_cert_verify = qs.get('vcn', [''])[0]
         ech_config = qs.get('ech', [''])[0]
 
@@ -680,6 +772,9 @@ def parse_vless(link: str) -> Optional[Dict[str, Any]]:
                 proxy['reality_opts']['short_id'] = sid
             if spx:
                 proxy['reality_opts']['spider_x'] = spx
+            support_mlkem = _parse_bool_strict(qs.get('support-x25519mlkem768', [''])[0])
+            if support_mlkem is True:
+                proxy['reality_opts']['support_x25519mlkem768'] = True
 
         if alpn:
             proxy['alpn'] = [a.strip() for a in alpn.split(',') if a.strip()]
@@ -687,13 +782,17 @@ def parse_vless(link: str) -> Optional[Dict[str, Any]]:
         if qs.get('allowInsecure', ['0'])[0] in ('1', 'true') or qs.get('insecure', ['0'])[0] in ('1', 'true'):
             proxy['skip_cert_verify'] = True
 
+        header_type = qs.get('headerType', [''])[0].lower()
         if network in ('ws', 'httpupgrade'):
             proxy['network'] = 'ws'
-            proxy['ws_opts'] = {'path': path or '/'}
-            if network == 'httpupgrade':
-                proxy['ws_opts']['v2ray_http_upgrade'] = True
+            proxy['ws_opts'] = _build_ws_opts_shared(path, host, network == 'httpupgrade', qs)
+        elif network == 'tcp' and header_type == 'http':
+            proxy['network'] = 'http'
+            paths = [p.strip() for p in path.split(',') if p.strip()] if path else ['/']
+            http_opts: Dict[str, Any] = {'method': qs.get('method', ['GET'])[0] or 'GET', 'path': paths}
             if host:
-                proxy['ws_opts']['headers'] = {'Host': host}
+                http_opts['headers'] = {'Host': [h.strip() for h in host.split(',') if h.strip()]}
+            proxy['http_opts'] = http_opts
         elif network == 'grpc':
             proxy['network'] = 'grpc'
             if service_name or path:
@@ -711,15 +810,15 @@ def parse_vless(link: str) -> Optional[Dict[str, Any]]:
             if is_tls and 'alpn' not in proxy:
                 proxy['alpn'] = ['h2']
         elif network in ('http', 'h2'):
-            proxy['network'] = 'http'
-            proxy['http_opts'] = {'path': [path or '/']}
+            proxy['network'] = 'h2'
+            proxy['h2_opts'] = {'path': path or '/'}
             if host:
-                proxy['http_opts']['headers'] = {'Host': [host]}
+                proxy['h2_opts']['host'] = [h.strip() for h in host.split(',') if h.strip()]
 
         if encryption and encryption != 'none':
             proxy['encryption'] = encryption
 
-        packet_encoding = (qs.get('packetEncoding', ['']) or qs.get('packet_encoding', ['']))[0] or ('xudp' if 'vision' in flow else '')
+        packet_encoding = _qp(qs, 'packetEncoding', 'packet_encoding') or ('xudp' if 'vision' in flow else '')
         if packet_encoding:
             proxy['packet_encoding'] = packet_encoding
 
@@ -739,16 +838,16 @@ def parse_vmess_std(link: str) -> Optional[Dict[str, Any]]:
         remark = unquote(u.fragment) if u.fragment else f"VMess {server}:{port}"
         qs = parse_qs(u.query)
 
-        raw_net = (qs.get('type', ['']) or qs.get('network', ['']))[0].lower() or 'tcp'
+        raw_net = _qp(qs, 'type', 'network', default='tcp').lower()
         net = 'xhttp' if raw_net == 'splithttp' else raw_net
         security = qs.get('security', ['none'])[0].lower()
         host = qs.get('host', [''])[0]
-        sni = (qs.get('sni', ['']) or qs.get('peer', ['']))[0] or host or server
+        sni = _qp(qs, 'sni', 'peer') or host or server
         fp = qs.get('fp', [''])[0]
         path = qs.get('path', [''])[0]
-        service_name = (qs.get('serviceName', ['']) or qs.get('service_name', ['']))[0]
+        service_name = _qp(qs, 'serviceName', 'service_name')
         alpn = qs.get('alpn', [''])[0]
-        pin_sha256 = (qs.get('pinSHA256', ['']) or qs.get('pcs', ['']))[0]
+        pin_sha256 = _qp(qs, 'pinSHA256', 'pcs')
         name_cert_verify = qs.get('vcn', [''])[0]
         ech_config = qs.get('ech', [''])[0]
 
@@ -759,10 +858,11 @@ def parse_vmess_std(link: str) -> Optional[Dict[str, Any]]:
             'port': port,
             'uuid': uuid,
             'alter_id': int(qs.get('aid', ['0'])[0] or 0),
-            'cipher': (qs.get('encryption', ['']) or qs.get('scy', ['auto']))[0] or 'auto',
+            'cipher': _qp(qs, 'encryption', 'scy', default='auto'),
             'udp': True
         }
-        if security == 'tls':
+        is_tls = security in ('tls', 'reality')
+        if is_tls:
             proxy['tls'] = True
             proxy['servername'] = sni
             if fp:
@@ -773,18 +873,34 @@ def parse_vmess_std(link: str) -> Optional[Dict[str, Any]]:
                 proxy['name_cert_verify'] = name_cert_verify
             if ech_config:
                 proxy['ech_opts'] = {'enable': True, 'config': ech_config}
+        if security == 'reality':
+            pbk = qs.get('pbk', [''])[0]
+            sid = qs.get('sid', [''])[0]
+            spx = qs.get('spx', [''])[0]
+            proxy['reality_opts'] = {'public_key': pbk}
+            if sid:
+                proxy['reality_opts']['short_id'] = sid
+            if spx:
+                proxy['reality_opts']['spider_x'] = spx
+            support_mlkem = _parse_bool_strict(qs.get('support-x25519mlkem768', [''])[0])
+            if support_mlkem is True:
+                proxy['reality_opts']['support_x25519mlkem768'] = True
         if alpn:
             proxy['alpn'] = [a.strip() for a in alpn.split(',') if a.strip()]
         if qs.get('allowInsecure', ['0'])[0] in ('1', 'true') or qs.get('insecure', ['0'])[0] in ('1', 'true'):
             proxy['skip_cert_verify'] = True
 
+        header_type = qs.get('headerType', [''])[0].lower()
         if net in ('ws', 'httpupgrade'):
             proxy['network'] = 'ws'
-            proxy['ws_opts'] = {'path': path or '/'}
-            if net == 'httpupgrade':
-                proxy['ws_opts']['v2ray_http_upgrade'] = True
+            proxy['ws_opts'] = _build_ws_opts_shared(path, host, net == 'httpupgrade', qs)
+        elif net == 'tcp' and header_type == 'http':
+            proxy['network'] = 'http'
+            paths = [p.strip() for p in path.split(',') if p.strip()] if path else ['/']
+            http_opts = {'method': qs.get('method', ['GET'])[0] or 'GET', 'path': paths}
             if host:
-                proxy['ws_opts']['headers'] = {'Host': host}
+                http_opts['headers'] = {'Host': [h.strip() for h in host.split(',') if h.strip()]}
+            proxy['http_opts'] = http_opts
         elif net == 'grpc':
             proxy['network'] = 'grpc'
             if service_name or path:
@@ -806,18 +922,13 @@ def parse_vmess_std(link: str) -> Optional[Dict[str, Any]]:
                 qs.get('xPaddingBytes', [''])[0] or qs.get('x_padding_bytes', [''])[0],
                 extra_obj, server
             )
-        elif net == 'h2':
+        elif net in ('h2', 'http'):
             proxy['network'] = 'h2'
             proxy['h2_opts'] = {'path': path or '/'}
             if host:
-                proxy['h2_opts']['host'] = [host]
-        elif net == 'http':
-            proxy['network'] = 'http'
-            proxy['http_opts'] = {'path': [path or '/']}
-            if host:
-                proxy['http_opts']['headers'] = {'Host': [host]}
+                proxy['h2_opts']['host'] = [h.strip() for h in host.split(',') if h.strip()]
 
-        pkt_enc = (qs.get('packetEncoding', ['']) or qs.get('packet_encoding', ['']))[0]
+        pkt_enc = _qp(qs, 'packetEncoding', 'packet_encoding')
         if pkt_enc:
             proxy['packet_encoding'] = pkt_enc
         return proxy
@@ -876,13 +987,23 @@ def parse_vmess(link: str) -> Optional[Dict[str, Any]]:
         if str(data.get('insecure', '')).lower() in ('1', 'true') or data.get('allowInsecure') in ('1', True):
             proxy['skip_cert_verify'] = True
 
+        vmess_type = (data.get('type') or '').lower()
         if net in ('ws', 'httpupgrade'):
             proxy['network'] = 'ws'
-            proxy['ws_opts'] = {'path': data.get('path', '/')}
-            if net == 'httpupgrade':
-                proxy['ws_opts']['v2ray_http_upgrade'] = True
+            proxy['ws_opts'] = _build_ws_opts_shared(data.get('path', '/'), data.get('host', ''), net == 'httpupgrade', {})
+        elif vmess_type == 'http':
+            proxy['network'] = 'http'
+            raw_p = str(data.get('path') or '/')
+            paths = [p.strip() for p in raw_p.split(',') if p.strip()] or ['/']
+            http_opts: Dict[str, Any] = {'method': 'GET', 'path': paths}
             if data.get('host'):
-                proxy['ws_opts']['headers'] = {'Host': data['host']}
+                http_opts['headers'] = {'Host': [h.strip() for h in str(data['host']).split(',') if h.strip()]}
+            proxy['http_opts'] = http_opts
+        elif net in ('h2', 'http'):
+            proxy['network'] = 'h2'
+            proxy['h2_opts'] = {'path': data.get('path') or '/'}
+            if data.get('host'):
+                proxy['h2_opts']['host'] = [h.strip() for h in str(data['host']).split(',') if h.strip()]
         elif net == 'grpc':
             proxy['network'] = 'grpc'
             s_name = data.get('path') or data.get('serviceName')
@@ -916,13 +1037,13 @@ def parse_trojan(link: str) -> Optional[Dict[str, Any]]:
         qs = parse_qs(u.query)
 
         host = qs.get('host', [''])[0]
-        sni = (qs.get('sni', ['']) or qs.get('peer', ['']))[0] or host or server
-        raw_net = (qs.get('type', ['']) or qs.get('network', ['']))[0].lower() or 'tcp'
+        sni = _qp(qs, 'sni', 'peer') or host or server
+        raw_net = _qp(qs, 'type', 'network', default='tcp').lower()
         network = 'xhttp' if raw_net == 'splithttp' else raw_net
         path = qs.get('path', [''])[0]
-        service_name = (qs.get('serviceName', ['']) or qs.get('service_name', ['']))[0]
+        service_name = _qp(qs, 'serviceName', 'service_name')
         fp = qs.get('fp', [''])[0]
-        pin_sha256 = (qs.get('pinSHA256', ['']) or qs.get('pcs', ['']))[0]
+        pin_sha256 = _qp(qs, 'pinSHA256', 'pcs')
         name_cert_verify = qs.get('vcn', [''])[0]
         ech_config = qs.get('ech', [''])[0]
         alpn = qs.get('alpn', [''])[0]
@@ -953,11 +1074,7 @@ def parse_trojan(link: str) -> Optional[Dict[str, Any]]:
 
         if network in ('ws', 'httpupgrade'):
             proxy['network'] = 'ws'
-            proxy['ws_opts'] = {'path': path or '/'}
-            if network == 'httpupgrade':
-                proxy['ws_opts']['v2ray_http_upgrade'] = True
-            if host:
-                proxy['ws_opts']['headers'] = {'Host': host}
+            proxy['ws_opts'] = _build_ws_opts_shared(path, host, network == 'httpupgrade', qs)
         elif network == 'grpc':
             proxy['network'] = 'grpc'
             if service_name or path:
@@ -969,6 +1086,11 @@ def parse_trojan(link: str) -> Optional[Dict[str, Any]]:
                 'host': host or server,
                 'mode': qs.get('mode', ['stream-up'])[0]
             }
+        elif network in ('http', 'h2'):
+            proxy['network'] = 'h2'
+            proxy['h2_opts'] = {'path': path or '/'}
+            if host:
+                proxy['h2_opts']['host'] = [h.strip() for h in host.split(',') if h.strip()]
 
         return proxy
     except Exception:
@@ -989,6 +1111,7 @@ def parse_shadowsocks(link: str) -> Optional[Dict[str, Any]]:
         password = ""
         plugin = ""
         plugin_opts = None
+        udp_over_tcp = False
 
         if '@' in body:
             # SIP002: ss://base64(method:password)@host:port/?plugin=...
@@ -1000,6 +1123,8 @@ def parse_shadowsocks(link: str) -> Optional[Dict[str, Any]]:
             server = hp_url.hostname or ''
             port = hp_url.port or 8388
             qs = parse_qs(hp_url.query)
+            if qs.get('udp-over-tcp', [''])[0].lower() == 'true' or qs.get('uot', [''])[0] == '1':
+                udp_over_tcp = True
             if 'plugin' in qs:
                 p_raw = unquote(qs['plugin'][0])
                 parts = p_raw.split(';')
@@ -1029,6 +1154,8 @@ def parse_shadowsocks(link: str) -> Optional[Dict[str, Any]]:
                 'password': password,
                 'udp': True
             }
+            if udp_over_tcp:
+                proxy['udp_over_tcp'] = True
             if plugin:
                 proxy['plugin'] = plugin
                 if plugin_opts:
@@ -1038,28 +1165,105 @@ def parse_shadowsocks(link: str) -> Optional[Dict[str, Any]]:
     except Exception:
         return None
 
-# --- 7. Hysteria 2 Parser ---
+# --- 6b. SSR Parser ---
+def parse_ssr(link: str) -> Optional[Dict[str, Any]]:
+    try:
+        body = re.sub(r'(?i)^ssr://', '', link).strip()
+        decoded = decode_b64(body)
+        if not decoded:
+            return None
+        cut_idx = decoded.find('/?')
+        before = decoded[:cut_idx] if cut_idx >= 0 else decoded
+        after = decoded[cut_idx + 2:] if cut_idx >= 0 else ''
+        parts = before.split(':')
+        if len(parts) != 6:
+            return None
+        server, port_str, protocol, cipher, obfs, b64_pass = parts
+        port = int(port_str) if port_str.isdigit() else 8388
+        password = decode_b64(b64_pass) or ''
+        qs = parse_qs(after)
+        remarks = decode_b64(qs['remarks'][0]) if qs.get('remarks', [''])[0] else ''
+        obfs_param = decode_b64(qs['obfsparam'][0]) if qs.get('obfsparam', [''])[0] else ''
+        proto_param = decode_b64(qs['protoparam'][0]) if qs.get('protoparam', [''])[0] else ''
+        proxy: Dict[str, Any] = {
+            'type': 'ssr',
+            'name': remarks or f"SSR {server}:{port}",
+            'server': server,
+            'port': port,
+            'cipher': cipher,
+            'password': password,
+            'obfs': obfs,
+            'protocol': protocol,
+            'udp': True,
+        }
+        if obfs_param:
+            proxy['obfs_param'] = obfs_param
+        if proto_param:
+            proxy['protocol_param'] = proto_param
+        return proxy
+    except Exception:
+        return None
+
+
+# --- 6c. Hysteria v1 Parser ---
+def parse_hysteria_v1(link: str) -> Optional[Dict[str, Any]]:
+    try:
+        u = urlparse(link)
+        server = u.hostname or ''
+        port = u.port or 443
+        if not server:
+            return None
+        remark = unquote(u.fragment) if u.fragment else f"Hysteria {server}:{port}"
+        qs = parse_qs(u.query)
+        proxy: Dict[str, Any] = {
+            'type': 'hysteria',
+            'name': remark,
+            'server': server,
+            'port': port,
+            'auth_str': qs.get('auth', [''])[0],
+            'protocol': qs.get('protocol', [''])[0],
+            'up': _qp(qs, 'up', 'upmbps'),
+            'down': _qp(qs, 'down', 'downmbps'),
+        }
+        sni = _qp(qs, 'peer', 'sni')
+        if sni:
+            proxy['sni'] = sni
+        if qs.get('obfs', [''])[0]:
+            proxy['obfs'] = qs['obfs'][0]
+        if qs.get('alpn', [''])[0]:
+            proxy['alpn'] = [a.strip() for a in qs['alpn'][0].split(',') if a.strip()]
+        if qs.get('insecure', ['0'])[0] in ('1', 'true') or qs.get('allowInsecure', ['0'])[0] in ('1', 'true'):
+            proxy['skip_cert_verify'] = True
+        return proxy
+    except Exception:
+        return None
+
+
+# --- 7. Hysteria 2 Parser (supports hy2://, hysteria2://, hy2+realm://, hysteria2+realm://, and port-hopping) ---
 def parse_hysteria2(link: str) -> Optional[Dict[str, Any]]:
     try:
-        norm = re.sub(r'(?i)^hy2://', 'hysteria2://', link)
+        realm_mode = bool(re.match(r'(?i)^(?:hysteria2|hy2)\+realm://', link))
+        norm = re.sub(r'(?i)^(?:hysteria2|hy2)(?:\+realm)?://', 'hysteria2://', link)
+        norm, split_ports = _split_hysteria2_ports(norm)
         u = urlparse(norm)
-        password = unquote(u.username or '')
+        user_token = unquote(u.username or '')
         server = u.hostname or ''
         port = u.port or 443
         remark = unquote(u.fragment) if u.fragment else f"Hysteria2 {server}:{port}"
         qs = parse_qs(u.query)
+        password = qs.get('auth', [''])[0] if realm_mode else user_token
 
         sni = qs.get('sni', [''])[0]
         obfs = qs.get('obfs', [''])[0]
-        obfs_pass = (qs.get('obfs-password', ['']) or qs.get('obfs_password', ['']))[0]
+        obfs_pass = _qp(qs, 'obfs-password', 'obfs_password')
         insecure = qs.get('insecure', ['0'])[0] in ('1', 'true') or qs.get('allowInsecure', ['0'])[0] in ('1', 'true')
-        mport = qs.get('mport', [''])[0]
-        pin_sha256 = (qs.get('pinSHA256', ['']) or qs.get('pcs', ['']))[0]
+        mport = split_ports or qs.get('mport', [''])[0]
+        pin_sha256 = _qp(qs, 'pinSHA256', 'pcs')
         name_cert_verify = qs.get('vcn', [''])[0]
         ech_config = qs.get('ech', [''])[0]
         alpn = qs.get('alpn', [''])[0]
-        min_pkt = (qs.get('minPacketSize', ['']) or qs.get('obfs-min-packet-size', ['']))[0]
-        max_pkt = (qs.get('maxPacketSize', ['']) or qs.get('obfs-max-packet-size', ['']))[0]
+        min_pkt = _qp(qs, 'minPacketSize', 'obfs-min-packet-size')
+        max_pkt = _qp(qs, 'maxPacketSize', 'obfs-max-packet-size')
 
         proxy: Dict[str, Any] = {
             'type': 'hysteria2',
@@ -1068,6 +1272,18 @@ def parse_hysteria2(link: str) -> Optional[Dict[str, Any]]:
             'port': port,
             'password': password
         }
+        if qs.get('up', [''])[0]:
+            proxy['up'] = qs['up'][0]
+        if qs.get('down', [''])[0]:
+            proxy['down'] = qs['down'][0]
+        if realm_mode:
+            proxy['realm_opts'] = {
+                'enable': True,
+                'server_url': f"https://{u.netloc.split('@')[-1]}",
+                'token': user_token,
+                'realm_id': unquote((u.path or '').lstrip('/')),
+                'stun_servers': [s for s in qs.get('stun', []) if s],
+            }
         if mport:
             proxy['ports'] = mport
         if sni:
@@ -1107,11 +1323,11 @@ def parse_tuic(link: str) -> Optional[Dict[str, Any]]:
         qs = parse_qs(u.query)
 
         sni = qs.get('sni', [''])[0]
-        alpn = qs.get('alpn', ['h3'])[0].split(',')
-        cc = (qs.get('congestion_control', ['']) or qs.get('cc', ['bbr']))[0]
+        alpn = [a.strip() for a in qs.get('alpn', ['h3'])[0].split(',') if a.strip()]
+        cc = _qp(qs, 'congestion_control', 'cc', default='bbr')
         udp_mode = qs.get('udp_relay_mode', ['native'])[0]
 
-        return {
+        proxy: Dict[str, Any] = {
             'type': 'tuic',
             'name': remark,
             'server': server,
@@ -1123,6 +1339,15 @@ def parse_tuic(link: str) -> Optional[Dict[str, Any]]:
             'congestion_controller': cc,
             'udp_relay_mode': udp_mode
         }
+        if qs.get('disable_sni', ['0'])[0] in ('1', 'true'):
+            proxy['disable_sni'] = True
+        if (
+            qs.get('allow_insecure', ['0'])[0] in ('1', 'true')
+            or qs.get('allowInsecure', ['0'])[0] in ('1', 'true')
+            or qs.get('insecure', ['0'])[0] in ('1', 'true')
+        ):
+            proxy['skip_cert_verify'] = True
+        return proxy
     except Exception:
         return None
 
@@ -1136,12 +1361,12 @@ def parse_wireguard_link(link: str) -> Optional[Dict[str, Any]]:
         port = u.port or 51820
         remark = unquote(u.fragment) if u.fragment else f"WireGuard {server}:{port}"
         qs = parse_qs(u.query)
-        pub_key = (qs.get('publickey', ['']) or qs.get('public_key', ['']))[0]
+        pub_key = _qp(qs, 'publickey', 'public_key')
         if not server or not priv_key or not pub_key:
             return None
         raw_addr = qs.get('address', ['10.0.0.2/32'])[0]
         client_ip = (next((a.strip() for a in raw_addr.split(',') if a.strip() and ':' not in a), '10.0.0.2')).split('/')[0].strip()
-        psk = (qs.get('presharedkey', ['']) or qs.get('pre_shared_key', ['']))[0] or None
+        psk = _qp(qs, 'presharedkey', 'pre_shared_key') or None
         mtu = int(qs.get('mtu', ['1420'])[0] or 1420)
         dns_raw = qs.get('dns', [''])[0]
         dns_list = [d.strip() for d in dns_raw.split(',') if d.strip()] if dns_raw else ['1.1.1.1', '1.0.0.1']
@@ -1181,7 +1406,7 @@ def parse_masque(link: str) -> Optional[Dict[str, Any]]:
         port = u.port or 443
         remark = unquote(u.fragment) if u.fragment else f"MASQUE {server}:{port}"
         qs = parse_qs(u.query)
-        pub_key = (qs.get('publickey', ['']) or qs.get('public_key', ['']))[0]
+        pub_key = _qp(qs, 'publickey', 'public_key')
         if not server or not priv_key or not pub_key:
             return None
         addrs = [a.strip() for a in qs.get('address', [''])[0].split(',') if a.strip()]
@@ -1275,7 +1500,7 @@ def parse_anytls(link: str) -> Optional[Dict[str, Any]]:
             proxy['client_fingerprint'] = qs['fp'][0]
         if qs.get('alpn', [''])[0]:
             proxy['alpn'] = [a.strip() for a in qs['alpn'][0].split(',') if a.strip()]
-        pin_sha256 = (qs.get('pinSHA256', ['']) or qs.get('pcs', ['']))[0]
+        pin_sha256 = _qp(qs, 'pinSHA256', 'pcs', 'hpkp')
         if pin_sha256:
             proxy['fingerprint'] = pin_sha256
         if qs.get('vcn', [''])[0]:
@@ -1287,6 +1512,55 @@ def parse_anytls(link: str) -> Optional[Dict[str, Any]]:
         return proxy
     except Exception:
         return None
+
+
+# --- 13. Mieru URI Parser ---
+def parse_mieru(link: str) -> List[Dict[str, Any]]:
+    try:
+        u = urlparse(link)
+        server = u.hostname or ''
+        if not server:
+            return []
+        username = unquote(u.username or '')
+        password = unquote(u.password or '')
+        qs = parse_qs(u.query)
+        remark = unquote(u.fragment) if u.fragment else ''
+        base_name = remark or qs.get('profile', [''])[0] or server
+        multiplexing = qs.get('multiplexing', [''])[0]
+        handshake_mode = qs.get('handshake-mode', [''])[0]
+        traffic_pattern = qs.get('traffic-pattern', [''])[0]
+        port_list = qs.get('port', [])
+        protocol_list = qs.get('protocol', [])
+        if not port_list or len(port_list) != len(protocol_list):
+            return []
+        results: List[Dict[str, Any]] = []
+        for raw_port, transport in zip(port_list, protocol_list):
+            item: Dict[str, Any] = {
+                'type': 'mieru',
+                'name': f"{base_name}:{raw_port}/{transport}",
+                'server': server,
+                'transport': transport,
+                'udp': True,
+                'username': username,
+                'password': password,
+            }
+            if '-' in raw_port:
+                item['port_range'] = raw_port
+            else:
+                try:
+                    item['port'] = int(raw_port)
+                except ValueError:
+                    continue
+            if multiplexing:
+                item['multiplexing'] = multiplexing
+            if handshake_mode:
+                item['handshake_mode'] = handshake_mode
+            if traffic_pattern:
+                item['traffic_pattern'] = traffic_pattern
+            results.append(item)
+        return results
+    except Exception:
+        return []
 
 # --- JSON Proxy Normalizer ---
 def normalize_json_proxy(item: Dict[str, Any], fallback_name: str = "") -> Optional[Dict[str, Any]]:
@@ -1657,7 +1931,7 @@ def parse_universal_content(text: str) -> List[Dict[str, Any]]:
     has_plain = (
         stripped.startswith(('{', '['))
         or '[interface]' in stripped.lower()
-        or bool(re.search(r'(?im)^(vless|vmess|trojan|ss|hysteria2|hy2|tuic|wireguard|masque|socks[45]?|anytls)://', stripped))
+        or bool(re.search(r'(?im)^(vless|vmess|trojan|ss|ssr|hysteria|hysteria2|hy2|hysteria2\+realm|hy2\+realm|tuic|wireguard|masque|socks[45]?|anytls|mierus)://', stripped))
         or '<ca>' in stripped
         or 'dev tun' in stripped
     )
@@ -1668,7 +1942,7 @@ def parse_universal_content(text: str) -> List[Dict[str, Any]]:
             if decoded and (
                 decoded.strip().startswith(('{', '['))
                 or '[interface]' in decoded.lower()
-                or bool(re.search(r'(?i)(vless|vmess|trojan|ss|hysteria2|hy2|tuic|wireguard|masque|socks[45]?|anytls)://', decoded))
+                or bool(re.search(r'(?i)(vless|vmess|trojan|ss|ssr|hysteria|hysteria2|hy2|hysteria2\+realm|hy2\+realm|tuic|wireguard|masque|socks[45]?|anytls|mierus)://', decoded))
             ):
                 text = decoded.strip()
                 stripped = text
@@ -1710,7 +1984,13 @@ def parse_universal_content(text: str) -> List[Dict[str, Any]]:
         elif trimmed.startswith('ss://'):
             p = parse_shadowsocks(trimmed)
             if p: results.append(p)
-        elif trimmed.startswith(('hysteria2://', 'hy2://')):
+        elif trimmed.lower().startswith('ssr://'):
+            p = parse_ssr(trimmed)
+            if p: results.append(p)
+        elif trimmed.lower().startswith('hysteria://'):
+            p = parse_hysteria_v1(trimmed)
+            if p: results.append(p)
+        elif re.match(r'^(?:hysteria2|hy2)(?:\+realm)?://', trimmed, re.I):
             p = parse_hysteria2(trimmed)
             if p: results.append(p)
         elif trimmed.startswith('tuic://'):
@@ -1728,6 +2008,8 @@ def parse_universal_content(text: str) -> List[Dict[str, Any]]:
         elif trimmed.startswith('anytls://'):
             p = parse_anytls(trimmed)
             if p: results.append(p)
+        elif trimmed.lower().startswith('mierus://'):
+            results.extend(parse_mieru(trimmed))
 
     return results
 
@@ -1843,6 +2125,10 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
             res += f"""\n    reality-opts:\n      public-key: {p['reality_opts']['public_key']}"""
             if p['reality_opts'].get('short_id'):
                 res += f"""\n      short-id: {p['reality_opts']['short_id']}"""
+            if p['reality_opts'].get('spider_x'):
+                res += f"""\n      spider-x: "{p['reality_opts']['spider_x']}\""""
+            if p['reality_opts'].get('support_x25519mlkem768'):
+                res += """\n      support-x25519mlkem768: true"""
 
         if p.get('alpn'):
             alpn_items = ', '.join([f'"{a}"' for a in p['alpn']])
@@ -1852,11 +2138,7 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
         res += f"""\n    network: {vless_net}"""
         if p.get('network'):
             if p['network'] == 'ws' and p.get('ws_opts'):
-                res += f"""\n    ws-opts:\n      path: "{p['ws_opts'].get('path', '/')}\""""
-                if p['ws_opts'].get('v2ray_http_upgrade'):
-                    res += """\n      v2ray-http-upgrade: true"""
-                if p['ws_opts'].get('headers'):
-                    res += f"""\n      headers:\n        Host: "{p['ws_opts']['headers'].get('Host', '')}\""""
+                res += _serialize_ws_opts(p['ws_opts'])
             elif p['network'] == 'grpc' and p.get('grpc_opts'):
                 res += f"""\n    grpc-opts:\n      grpc-service-name: "{p['grpc_opts'].get('grpc_service_name', '')}\""""
             elif p['network'] == 'xhttp' and p.get('xhttp_opts'):
@@ -1864,21 +2146,18 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
             elif p['network'] == 'h2' and p.get('h2_opts'):
                 res += f"""\n    h2-opts:\n      path: "{p['h2_opts'].get('path', '/')}\""""
                 if p['h2_opts'].get('host'):
-                    res += f"""\n      host: ["{p['h2_opts']['host'][0]}"]"""
+                    hosts_str = ', '.join([f'"{h}"' for h in p['h2_opts']['host']])
+                    res += f"""\n      host: [{hosts_str}]"""
             elif p['network'] == 'http' and p.get('http_opts'):
                 ho = p['http_opts']
-                p_path = ho.get('path', ['/'])[0]
-                res += f"""\n    http-opts:\n      path: ["{p_path}"]"""
+                paths_str = ', '.join([f'"{hp}"' for hp in (ho.get('path') or ['/'])])
+                res += """\n    http-opts:"""
+                if ho.get('method'):
+                    res += f"""\n      method: {ho['method']}"""
+                res += f"""\n      path: [{paths_str}]"""
                 if ho.get('headers') and ho['headers'].get('Host'):
-                    h_host = ho['headers']['Host'][0]
-                    res += f"""\n      headers:\n        Host: ["{h_host}"]"""
-            elif p['network'] in ('http', 'h2') and p.get('http_opts'):
-                ho = p['http_opts']
-                p_path = ho.get('path', ['/'])[0]
-                res += f"""\n    http-opts:\n      path: ["{p_path}"]"""
-                if ho.get('headers') and ho['headers'].get('Host'):
-                    h_host = ho['headers']['Host'][0]
-                    res += f"""\n      headers:\n        Host: ["{h_host}"]"""
+                    h_hosts = ', '.join([f'"{hh}"' for hh in ho['headers']['Host']])
+                    res += f"""\n      headers:\n        Host: [{h_hosts}]"""
 
         if p.get('encryption'):
             res += f"""\n    encryption: "{p['encryption']}\""""
@@ -1917,15 +2196,19 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
         if p.get('alpn'):
             alpn_items = ', '.join([f'"{a}"' for a in p['alpn']])
             res += f"""\n    alpn: [{alpn_items}]"""
+        if p.get('reality_opts'):
+            res += f"""\n    reality-opts:\n      public-key: {p['reality_opts']['public_key']}"""
+            if p['reality_opts'].get('short_id'):
+                res += f"""\n      short-id: {p['reality_opts']['short_id']}"""
+            if p['reality_opts'].get('spider_x'):
+                res += f"""\n      spider-x: "{p['reality_opts']['spider_x']}\""""
+            if p['reality_opts'].get('support_x25519mlkem768'):
+                res += """\n      support-x25519mlkem768: true"""
 
         if p.get('network'):
             res += f"""\n    network: {p['network']}"""
             if p['network'] == 'ws' and p.get('ws_opts'):
-                res += f"""\n    ws-opts:\n      path: "{p['ws_opts'].get('path', '/')}\""""
-                if p['ws_opts'].get('v2ray_http_upgrade'):
-                    res += """\n      v2ray-http-upgrade: true"""
-                if p['ws_opts'].get('headers'):
-                    res += f"""\n      headers:\n        Host: "{p['ws_opts']['headers'].get('Host', '')}\""""
+                res += _serialize_ws_opts(p['ws_opts'])
             elif p['network'] == 'grpc' and p.get('grpc_opts'):
                 res += f"""\n    grpc-opts:\n      grpc-service-name: "{p['grpc_opts'].get('grpc_service_name', '')}\""""
             elif p['network'] == 'xhttp' and p.get('xhttp_opts'):
@@ -1933,14 +2216,18 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
             elif p['network'] == 'h2' and p.get('h2_opts'):
                 res += f"""\n    h2-opts:\n      path: "{p['h2_opts'].get('path', '/')}\""""
                 if p['h2_opts'].get('host'):
-                    res += f"""\n      host: ["{p['h2_opts']['host'][0]}"]"""
+                    hosts_str = ', '.join([f'"{h}"' for h in p['h2_opts']['host']])
+                    res += f"""\n      host: [{hosts_str}]"""
             elif p['network'] == 'http' and p.get('http_opts'):
                 ho = p['http_opts']
-                p_path = ho.get('path', ['/'])[0]
-                res += f"""\n    http-opts:\n      path: ["{p_path}"]"""
+                paths_str = ', '.join([f'"{hp}"' for hp in (ho.get('path') or ['/'])])
+                res += """\n    http-opts:"""
+                if ho.get('method'):
+                    res += f"""\n      method: {ho['method']}"""
+                res += f"""\n      path: [{paths_str}]"""
                 if ho.get('headers') and ho['headers'].get('Host'):
-                    h_host = ho['headers']['Host'][0]
-                    res += f"""\n      headers:\n        Host: ["{h_host}"]"""
+                    h_hosts = ', '.join([f'"{hh}"' for hh in ho['headers']['Host']])
+                    res += f"""\n      headers:\n        Host: [{h_hosts}]"""
 
         if p.get('packet_encoding'):
             res += f"""\n    packet-encoding: {p['packet_encoding']}"""
@@ -1972,18 +2259,10 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
             alpn_items = ', '.join([f'"{a}"' for a in p['alpn']])
             res += f"""\n    alpn: [{alpn_items}]"""
 
-        if p.get('alpn'):
-            alpn_items = ', '.join([f'"{a}"' for a in p['alpn']])
-            res += f"""\n    alpn: [{alpn_items}]"""
-
         if p.get('network'):
             res += f"""\n    network: {p['network']}"""
             if p['network'] == 'ws' and p.get('ws_opts'):
-                res += f"""\n    ws-opts:\n      path: "{p['ws_opts'].get('path', '/')}\""""
-                if p['ws_opts'].get('v2ray_http_upgrade'):
-                    res += """\n      v2ray-http-upgrade: true"""
-                if p['ws_opts'].get('headers'):
-                    res += f"""\n      headers:\n        Host: "{p['ws_opts']['headers'].get('Host', '')}\""""
+                res += _serialize_ws_opts(p['ws_opts'])
             elif p['network'] == 'grpc' and p.get('grpc_opts'):
                 res += f"""\n    grpc-opts:\n      grpc-service-name: "{p['grpc_opts'].get('grpc_service_name', '')}\""""
             elif p['network'] == 'xhttp' and p.get('xhttp_opts'):
@@ -1991,14 +2270,18 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
             elif p['network'] == 'h2' and p.get('h2_opts'):
                 res += f"""\n    h2-opts:\n      path: "{p['h2_opts'].get('path', '/')}\""""
                 if p['h2_opts'].get('host'):
-                    res += f"""\n      host: ["{p['h2_opts']['host'][0]}"]"""
+                    hosts_str = ', '.join([f'"{h}"' for h in p['h2_opts']['host']])
+                    res += f"""\n      host: [{hosts_str}]"""
             elif p['network'] == 'http' and p.get('http_opts'):
                 ho = p['http_opts']
-                p_path = ho.get('path', ['/'])[0]
-                res += f"""\n    http-opts:\n      path: ["{p_path}"]"""
+                paths_str = ', '.join([f'"{hp}"' for hp in (ho.get('path') or ['/'])])
+                res += """\n    http-opts:"""
+                if ho.get('method'):
+                    res += f"""\n      method: {ho['method']}"""
+                res += f"""\n      path: [{paths_str}]"""
                 if ho.get('headers') and ho['headers'].get('Host'):
-                    h_host = ho['headers']['Host'][0]
-                    res += f"""\n      headers:\n        Host: ["{h_host}"]"""
+                    h_hosts = ', '.join([f'"{hh}"' for hh in ho['headers']['Host']])
+                    res += f"""\n      headers:\n        Host: [{h_hosts}]"""
 
         return res
 
@@ -2010,6 +2293,8 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
     cipher: {p.get('cipher')}
     password: "{p.get('password')}"
     udp: true"""
+        if p.get('udp_over_tcp'):
+            res += """\n    udp-over-tcp: true"""
         if p.get('plugin'):
             res += f"""\n    plugin: {p['plugin']}"""
             if p.get('plugin_opts'):
@@ -2018,12 +2303,57 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
                     res += f"""\n      {k}: {v}"""
         return res
 
+    elif ptype == 'ssr':
+        res = f"""  - name: "{name}"
+    type: ssr
+    server: {server}
+    port: {port}
+    cipher: {p.get('cipher')}
+    password: "{p.get('password', '')}"
+    obfs: {p.get('obfs')}
+    protocol: {p.get('protocol')}
+    udp: true"""
+        if p.get('obfs_param'):
+            res += f"""\n    obfs-param: "{p['obfs_param']}\""""
+        if p.get('protocol_param'):
+            res += f"""\n    protocol-param: "{p['protocol_param']}\""""
+        return res
+
+    elif ptype == 'hysteria':
+        res = f"""  - name: "{name}"
+    type: hysteria
+    server: {server}
+    port: {port}"""
+        if p.get('auth_str'):
+            res += f"""\n    auth-str: "{p['auth_str']}\""""
+        if p.get('protocol'):
+            res += f"""\n    protocol: {p['protocol']}"""
+        if p.get('up'):
+            res += f"""\n    up: "{p['up']}\""""
+        if p.get('down'):
+            res += f"""\n    down: "{p['down']}\""""
+        if p.get('sni'):
+            res += f"""\n    sni: {p['sni']}"""
+        if p.get('obfs'):
+            res += f"""\n    obfs: "{p['obfs']}\""""
+        if p.get('alpn'):
+            alpn_items = ', '.join([f'"{a}"' for a in p['alpn']])
+            res += f"""\n    alpn: [{alpn_items}]"""
+        if p.get('skip_cert_verify'):
+            res += """\n    skip-cert-verify: true"""
+        return res
+
     elif ptype == 'hysteria2':
         res = f"""  - name: "{name}"
     type: hysteria2
     server: {server}
-    port: {port}
-    password: {p.get('password')}"""
+    port: {port}"""
+        if p.get('password'):
+            res += f"""\n    password: {p['password']}"""
+        if p.get('up'):
+            res += f"""\n    up: "{p['up']}\""""
+        if p.get('down'):
+            res += f"""\n    down: "{p['down']}\""""
         if p.get('ports'):
             res += f"""\n    ports: {p['ports']}"""
         if p.get('sni'):
@@ -2049,6 +2379,18 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
                 res += f"""\n    obfs-min-packet-size: {p['obfs_min_packet_size']}"""
             if p.get('obfs_max_packet_size') is not None:
                 res += f"""\n    obfs-max-packet-size: {p['obfs_max_packet_size']}"""
+        if p.get('realm_opts') and p['realm_opts'].get('enable'):
+            ro = p['realm_opts']
+            res += """\n    realm-opts:\n      enable: true"""
+            if ro.get('server_url'):
+                res += f"""\n      server-url: "{ro['server_url']}\""""
+            if ro.get('token'):
+                res += f"""\n      token: "{ro['token']}\""""
+            if ro.get('realm_id'):
+                res += f"""\n      realm-id: "{ro['realm_id']}\""""
+            if ro.get('stun_servers'):
+                stuns = ', '.join([f'"{s}"' for s in ro['stun_servers']])
+                res += f"""\n      stun-servers: [{stuns}]"""
         return res
 
     elif ptype == 'tuic':
@@ -2066,6 +2408,10 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
             res += f"""\n    congestion-controller: {p['congestion_controller']}"""
         if p.get('udp_relay_mode'):
             res += f"""\n    udp-relay-mode: {p['udp_relay_mode']}"""
+        if p.get('disable_sni'):
+            res += """\n    disable-sni: true"""
+        if p.get('skip_cert_verify'):
+            res += """\n    skip-cert-verify: true"""
         return res
 
     elif ptype in ('socks5', 'http'):
@@ -2132,6 +2478,26 @@ def serialize_proxy_to_clash(p: Dict[str, Any]) -> str:
         if p.get('alpn'):
             alpn_items = ', '.join([f'"{a}"' for a in p['alpn']])
             res += f"""\n    alpn: [{alpn_items}]"""
+        return res
+
+    elif ptype == 'mieru':
+        res = f"""  - name: "{name}"
+    type: mieru
+    server: {server}"""
+        if p.get('port'):
+            res += f"""\n    port: {p['port']}"""
+        if p.get('port_range'):
+            res += f"""\n    port-range: "{p['port_range']}\""""
+        res += f"""\n    transport: {p.get('transport', 'TCP')}
+    udp: true
+    username: "{p.get('username', '')}"
+    password: "{p.get('password', '')}\""""
+        if p.get('multiplexing'):
+            res += f"""\n    multiplexing: {p['multiplexing']}"""
+        if p.get('handshake_mode'):
+            res += f"""\n    handshake-mode: {p['handshake_mode']}"""
+        if p.get('traffic_pattern'):
+            res += f"""\n    traffic-pattern: {p['traffic_pattern']}"""
         return res
 
     return f"# Unsupported type: {ptype}"
