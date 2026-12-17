@@ -6,7 +6,7 @@
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#090e15",
+  "background_color": "#ffffff",
   "theme_color": "#090e15",
   "categories": ["utilities", "productivity", "developer"],
   "icons": [
@@ -29,7 +29,7 @@
       "purpose": "maskable"
     },
     {
-      "src": "assets/wg.svg",
+      "src": "assets/app-icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"

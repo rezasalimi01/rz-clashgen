@@ -1,4 +1,4 @@
-const CACHE_NAME = 'clashgen-pwa-v1';
+const CACHE_NAME = 'clashgen-pwa-v2';
 const APP_SHELL = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const APP_SHELL = [
   './script.js',
   './manifest.webmanifest',
   './assets/jszip.min.js',
+  './assets/app-icon.svg',
   './assets/wg.svg',
   './assets/Clash.webp',
   './assets/AWG.webp',
