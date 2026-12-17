@@ -210,6 +210,41 @@ if (typeof document !== 'undefined') {
             });
         }
 
+        // PWA Service Worker & Install Prompt
+        if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && typeof location !== 'undefined' && location.protocol.startsWith('http')) {
+            navigator.serviceWorker.register('./sw.js').catch(() => {});
+        }
+        const pwaInstallBtn = getById('pwaInstallBtn');
+        let deferredInstallPrompt = null;
+        const isStandalone = typeof window !== 'undefined' && (window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator?.standalone === true);
+        const isIosSafari = typeof navigator !== 'undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent) && !isStandalone;
+
+        if (pwaInstallBtn && !isStandalone) {
+            if (isIosSafari) {
+                pwaInstallBtn.classList.remove('hidden');
+            }
+            window.addEventListener('beforeinstallprompt', (e) => {
+                e.preventDefault();
+                deferredInstallPrompt = e;
+                pwaInstallBtn.classList.remove('hidden');
+            });
+            window.addEventListener('appinstalled', () => {
+                deferredInstallPrompt = null;
+                pwaInstallBtn.classList.add('hidden');
+                showNotification('App installed! You can launch it from your home screen.', 'success');
+            });
+            pwaInstallBtn.addEventListener('click', async () => {
+                if (deferredInstallPrompt) {
+                    deferredInstallPrompt.prompt();
+                    const { outcome } = await deferredInstallPrompt.userChoice;
+                    if (outcome === 'accepted') pwaInstallBtn.classList.add('hidden');
+                    deferredInstallPrompt = null;
+                } else if (isIosSafari) {
+                    showNotification('iOS Safari: Tap the Share button (↑) and choose "Add to Home Screen".', 'info');
+                }
+            });
+        }
+
         // Default I1 value
         const i1Input = getById('i1_1');
         if (i1Input) i1Input.value = DEFAULT_I1;
@@ -317,6 +352,11 @@ if (typeof document !== 'undefined') {
                 parsedConfigs = [];
                 generatedOutputConfigs = [];
                 generatedClashYaml = '';
+                wgClashModeUserSelected = false;
+                junkProfileUserSelected = false;
+                lastHydratedWgSignature = '';
+                wgClashGlobalMode = 'standard';
+                wgNodeAmneziaMap = {};
                 getById('configTabsContainer').classList.add('hidden');
                 getById('yamlOutput').classList.add('hidden');
                 syncDpiVisibilityWithInput();
@@ -352,6 +392,7 @@ if (typeof document !== 'undefined') {
         // WireGuard Clash Output Mode Segmented Buttons
         document.querySelectorAll('#wgClashModeCard .wg-seg-btn').forEach(btn => {
             btn.addEventListener('click', () => {
+                wgClashModeUserSelected = true;
                 const mode = btn.getAttribute('data-mode') || 'standard';
                 setWgClashMode(mode, true);
             });
@@ -360,6 +401,7 @@ if (typeof document !== 'undefined') {
         const wgAllStdBtn = getById('wgAllStandardBtn');
         if (wgAllStdBtn) {
             wgAllStdBtn.addEventListener('click', () => {
+                wgClashModeUserSelected = true;
                 const wgNodes = getDetectedWireGuardNodes((getById('confInput')?.value || '').trim());
                 wgNodes.forEach((p, idx) => { wgNodeAmneziaMap[getWgNodeKey(p, idx)] = false; });
                 wgClashGlobalMode = 'custom';
@@ -371,11 +413,40 @@ if (typeof document !== 'undefined') {
         const wgAllAwgBtn = getById('wgAllAmneziaBtn');
         if (wgAllAwgBtn) {
             wgAllAwgBtn.addEventListener('click', () => {
+                wgClashModeUserSelected = true;
                 const wgNodes = getDetectedWireGuardNodes((getById('confInput')?.value || '').trim());
                 wgNodes.forEach((p, idx) => { wgNodeAmneziaMap[getWgNodeKey(p, idx)] = true; });
                 wgClashGlobalMode = 'custom';
                 syncDpiVisibilityWithInput();
                 if (getById('confInput')?.value.trim()) convert();
+            });
+        }
+
+        const editLoadedAmneziaBtn = getById('editLoadedAmneziaBtn');
+        if (editLoadedAmneziaBtn) {
+            editLoadedAmneziaBtn.addEventListener('click', () => {
+                const wgNodes = getDetectedWireGuardNodes((getById('confInput')?.value || '').trim());
+                if (wgNodes.length) hydrateAmneziaControlsFromNodes(wgNodes, true);
+                const junk3 = getById('junk3');
+                if (junk3) junk3.checked = true;
+                junkProfileUserSelected = true;
+                syncJunkProfilePanels();
+                updateDpiSummaryBadge(true);
+                setDpiAccordionOpen(true);
+                const jcInput = getById('jc1');
+                if (jcInput) jcInput.focus();
+            });
+        }
+
+        const loadFromConfigJunkBtn = getById('loadFromConfigJunkBtn');
+        if (loadFromConfigJunkBtn) {
+            loadFromConfigJunkBtn.addEventListener('click', () => {
+                const wgNodes = getDetectedWireGuardNodes((getById('confInput')?.value || '').trim());
+                if (!wgNodes.length) return;
+                hydrateAmneziaControlsFromNodes(wgNodes, true);
+                updateDpiSummaryBadge(true);
+                if (confInput && confInput.value.trim()) convert();
+                showNotification('Reloaded AmneziaWG parameters from input config', 'success');
             });
         }
 
@@ -391,6 +462,7 @@ if (typeof document !== 'undefined') {
 
         document.querySelectorAll('input[name="junk"]').forEach(radio => {
             radio.addEventListener('change', () => {
+                junkProfileUserSelected = true;
                 if (getById('junkV3')?.checked) {
                     if (getById('awgVersion') && !getById('awgVersion').value) getById('awgVersion').value = '3';
                     if (getById('awgContentPadding') && !getById('awgContentPadding').value) getById('awgContentPadding').value = '0-32';
@@ -404,7 +476,7 @@ if (typeof document !== 'undefined') {
 
         [
             'jc1', 'jmin1', 'jmax1', 's1_1', 's2_1', 'h1_1', 'h2_1', 'h3_1', 'h4_1',
-            's3_1', 's4_1', 'itime_1', 'i2_1', 'i3_1', 'i4_1', 'i5_1', 'j1_1', 'j2_1', 'j3_1',
+            's3_1', 's4_1', 'itime_1', 'i1_1', 'i2_1', 'i3_1', 'i4_1', 'i5_1', 'j1_1', 'j2_1', 'j3_1',
             'awgVersion', 'awgContentPadding', 'awgHeaderProtectionKey',
             'awgRandomTrailers', 'awgDisableCookies',
             'awgRekeyAfterTime', 'awgRekeyTimeout', 'awgRejectAfterTime', 'awgKeepaliveTimeout', 'awgMaxHandshakeAttempts'
@@ -425,12 +497,16 @@ if (typeof document !== 'undefined') {
                 const inputs = getById('amnezia15-inputs');
                 if (inputs) inputs.classList.toggle('hidden', !e.target.checked);
                 updateDpiSummaryBadge();
+                if (confInput && confInput.value.trim()) convert();
             });
         }
 
         const customMtuInput = getById('customMTU');
         if (customMtuInput) {
-            customMtuInput.addEventListener('change', updateDpiSummaryBadge);
+            customMtuInput.addEventListener('change', () => {
+                updateDpiSummaryBadge();
+                if (confInput && confInput.value.trim()) convert();
+            });
         }
 
         // Reset I1 button
@@ -996,6 +1072,129 @@ function setDpiAccordionOpen(isOpen) {
 
 let wgClashGlobalMode = 'standard'; // 'standard' | 'amnezia' | 'custom'
 let wgNodeAmneziaMap = {};
+let wgClashModeUserSelected = false;
+let junkProfileUserSelected = false;
+let lastHydratedWgSignature = '';
+
+function hydrateAmneziaControlsFromNodes(wgNodes, force = false) {
+    if (!Array.isArray(wgNodes) || !wgNodes.length) return;
+    const amzNode = wgNodes.find(hasNativeAmneziaKeys);
+    const sourceNode = amzNode || wgNodes[0];
+    const sig = wgNodes.map((n, idx) => `${getWgNodeKey(n, idx)}:${n.mtu || ''}:${JSON.stringify(n.amneziaOptions || {})}`).join('|');
+    if (!force && sig === lastHydratedWgSignature) return;
+    lastHydratedWgSignature = sig;
+
+    const existing = {
+        ...((sourceNode.originalCfg && sourceNode.originalCfg.peers && sourceNode.originalCfg.peers[0] && sourceNode.originalCfg.peers[0].amneziaOptions) || {}),
+        ...((sourceNode.originalCfg && sourceNode.originalCfg.interface && sourceNode.originalCfg.interface.amneziaOptions) || {}),
+        ...(sourceNode.amneziaOptions || {})
+    };
+
+    const setVal = (id, v) => {
+        const el = getById(id);
+        if (el && v !== undefined && v !== null && String(v) !== '') {
+            el.value = String(v);
+        }
+    };
+    const clearFields = (ids) => {
+        ids.forEach(id => {
+            const el = getById(id);
+            if (el) el.value = '';
+        });
+    };
+
+    if (amzNode) {
+        clearFields([
+            's1_1', 's2_1', 's3_1', 's4_1', 'h1_1', 'h2_1', 'h3_1', 'h4_1', 'itime_1',
+            'i2_1', 'i3_1', 'i4_1', 'i5_1', 'j1_1', 'j2_1', 'j3_1',
+            'awgVersion', 'awgContentPadding', 'awgHeaderProtectionKey',
+            'awgRekeyAfterTime', 'awgRekeyTimeout', 'awgRejectAfterTime', 'awgKeepaliveTimeout', 'awgMaxHandshakeAttempts'
+        ]);
+        setVal('jc1', existing.jc !== undefined ? existing.jc : '3');
+        setVal('jmin1', existing.jmin !== undefined ? existing.jmin : '1');
+        setVal('jmax1', existing.jmax !== undefined ? existing.jmax : '3');
+        setVal('s1_1', existing.s1);
+        setVal('s2_1', existing.s2);
+        setVal('s3_1', existing.s3);
+        setVal('s4_1', existing.s4);
+        setVal('h1_1', existing.h1);
+        setVal('h2_1', existing.h2);
+        setVal('h3_1', existing.h3);
+        setVal('h4_1', existing.h4);
+        setVal('itime_1', existing.itime);
+        setVal('i1_1', existing.i1);
+        setVal('i2_1', existing.i2);
+        setVal('i3_1', existing.i3);
+        setVal('i4_1', existing.i4);
+        setVal('i5_1', existing.i5);
+        setVal('j1_1', existing.j1);
+        setVal('j2_1', existing.j2);
+        setVal('j3_1', existing.j3);
+        setVal('awgVersion', existing.version);
+        setVal('awgContentPadding', existing['content-padding-addition']);
+        setVal('awgHeaderProtectionKey', existing['header-protection-key']);
+        setVal('awgRekeyAfterTime', existing['rekey-after-time']);
+        setVal('awgRekeyTimeout', existing['rekey-timeout']);
+        setVal('awgRejectAfterTime', existing['reject-after-time']);
+        setVal('awgKeepaliveTimeout', existing['keepalive-timeout']);
+        setVal('awgMaxHandshakeAttempts', existing['max-handshake-attempts']);
+        if (getById('awgRandomTrailers')) {
+            getById('awgRandomTrailers').checked = existing['random-trailers'] === true || String(existing['random-trailers']).toLowerCase() === 'true';
+        }
+        if (getById('awgDisableCookies')) {
+            getById('awgDisableCookies').checked = existing['disable-cookies'] === true || String(existing['disable-cookies']).toLowerCase() === 'true';
+        }
+        const i1Toggle = getById('enableAmnezia15');
+        if (i1Toggle) {
+            i1Toggle.checked = Boolean(existing.i1);
+        }
+        if (!junkProfileUserSelected && getById('junkAuto')) {
+            getById('junkAuto').checked = true;
+            const customInputs = getById('standard-junk-inputs');
+            const v3Inputs = getById('awg-v3-inputs');
+            if (customInputs) customInputs.classList.add('hidden');
+            if (v3Inputs) v3Inputs.classList.add('hidden');
+        }
+    }
+
+    if (sourceNode.mtu && getById('customMTU')) {
+        getById('customMTU').value = String(sourceNode.mtu);
+    }
+
+    if (sourceNode.originalCfg?.interface?.dns && getById('wgDnsPreset')?.value === 'original' && getById('wgDnsInput')) {
+        getById('wgDnsInput').value = sourceNode.originalCfg.interface.dns;
+    }
+
+    if (!wgClashModeUserSelected && amzNode) {
+        wgClashGlobalMode = wgNodes.every(hasNativeAmneziaKeys) ? 'amnezia' : 'custom';
+    }
+}
+
+function syncLoadedAmneziaBanner(wgNodes) {
+    const banner = getById('amneziaLoadedBanner');
+    const summaryEl = getById('amneziaLoadedSummary');
+    const fromCfgBtn = getById('loadFromConfigJunkBtn');
+    const amzNodes = (wgNodes || []).filter(hasNativeAmneziaKeys);
+    const hasAmz = amzNodes.length > 0;
+    if (fromCfgBtn) fromCfgBtn.classList.toggle('hidden', !hasAmz);
+    if (!banner || !summaryEl) return;
+    banner.classList.toggle('hidden', !hasAmz);
+    if (!hasAmz) return;
+
+    const first = amzNodes[0];
+    const ex = {
+        ...((first.originalCfg && first.originalCfg.peers && first.originalCfg.peers[0] && first.originalCfg.peers[0].amneziaOptions) || {}),
+        ...((first.originalCfg && first.originalCfg.interface && first.originalCfg.interface.amneziaOptions) || {}),
+        ...(first.amneziaOptions || {})
+    };
+    const parts = [];
+    if (ex.jc !== undefined) parts.push(`Jc=${ex.jc}`);
+    if (ex.jmin !== undefined && ex.jmax !== undefined) parts.push(`J=${ex.jmin}-${ex.jmax}`);
+    if (ex.i1) parts.push('I1');
+    if (ex.version) parts.push(`v${ex.version}`);
+    if (first.mtu) parts.push(`MTU=${first.mtu}`);
+    summaryEl.textContent = `Loaded ${amzNodes.length} AmneziaWG config${amzNodes.length > 1 ? 's' : ''}${parts.length ? ' (' + parts.join(' • ') + ')' : ''}`;
+}
 
 function setWgClashMode(mode, shouldReconvert = false) {
     wgClashGlobalMode = (mode === 'amnezia' || mode === 'custom') ? mode : 'standard';
@@ -1407,6 +1606,12 @@ function syncDpiVisibilityWithInput() {
     const raw = (getById('confInput')?.value || '').trim();
     const wgNodes = getDetectedWireGuardNodes(raw);
     const hasWireGuard = wgNodes.length > 0;
+    if (hasWireGuard) {
+        hydrateAmneziaControlsFromNodes(wgNodes, false);
+    } else {
+        lastHydratedWgSignature = '';
+    }
+    syncLoadedAmneziaBanner(wgNodes);
     const disableWgFormats = Boolean(raw) && !hasWireGuard;
 
     ['awg', 'wiresocket'].forEach(id => {
@@ -1773,6 +1978,21 @@ function confirmAppendOrReplace({ incomingContent, incomingCount, title }) {
 
 // --- File Handling (Supports Multiple .conf, .ovpn, .txt and .zip archives) ---
 
+function isLikelyTextConfig(content, fileName = '') {
+    if (!content || !content.trim()) return false;
+    if (content.includes('\u0000')) return false;
+    const lower = (fileName || '').toLowerCase();
+    const knownExts = ['.conf', '.ovpn', '.txt', '.json', '.yaml', '.yml', '.ini', '.cfg', '.list'];
+    if (knownExts.some(ext => lower.endsWith(ext))) return true;
+    const sample = content.slice(0, 1200);
+    if (/\[interface\]/i.test(sample) || /<ca>/i.test(sample) || /(?:remote\s+\S+|client\b)/i.test(sample) ||
+        /^(vless|vmess|trojan|ss|ssr|hysteria|hysteria2|hy2|tuic|wireguard|masque|socks[45]?|anytls|mierus):\/\//im.test(sample) ||
+        /^[\[{]/.test(sample.trim())) {
+        return true;
+    }
+    return false;
+}
+
 async function handleFiles(files) {
     if (!files || !files.length) return;
     showNotification('Processing input files...', 'info');
@@ -1780,7 +2000,8 @@ async function handleFiles(files) {
     const configsFound = [];
 
     for (const file of Array.from(files)) {
-        const isZip = file.name.toLowerCase().endsWith('.zip') || file.type.includes('zip');
+        const lowerName = (file.name || '').toLowerCase();
+        const isZip = lowerName.endsWith('.zip') || (file.type && file.type.includes('zip'));
         if (isZip) {
             if (typeof JSZip === 'undefined') {
                 showNotification('JSZip library not found', 'error');
@@ -1794,16 +2015,16 @@ async function handleFiles(files) {
                 for (const relativePath of filePaths) {
                     const entry = zip.files[relativePath];
                     if (entry.dir) continue;
-                    if (relativePath.includes('__MACOSX') || relativePath.startsWith('.')) continue;
+                    const baseName = relativePath.split('/').pop() || '';
+                    if (relativePath.includes('__MACOSX') || baseName.startsWith('.')) continue;
 
-                    const lower = relativePath.toLowerCase();
-                    if (lower.endsWith('.conf') || lower.endsWith('.ovpn') || lower.endsWith('.txt') || lower.endsWith('.json')) {
-                        const content = await entry.async('string');
-                        if (content && content.trim()) {
-                            const fileName = relativePath.split('/').pop().replace(/\.[^/.]+$/, '');
-                            configsFound.push({ name: fileName, content: content });
-                            zipCount++;
-                        }
+                    const lower = baseName.toLowerCase();
+                    if (/\.(png|jpe?g|gif|webp|ico|pdf|exe|dll|so|bin|mp3|mp4|woff2?)$/i.test(lower)) continue;
+                    const content = await entry.async('string');
+                    if (isLikelyTextConfig(content, lower)) {
+                        const cleanName = baseName.replace(/\.[^/.]+$/, '') || `config-${zipCount + 1}`;
+                        configsFound.push({ name: cleanName, content: content.replace(/^\uFEFF/, '') });
+                        zipCount++;
                     }
                 }
                 showNotification(`Extracted ${zipCount} configuration(s) from ZIP archive`, 'success');
@@ -1817,11 +2038,11 @@ async function handleFiles(files) {
                     const reader = new FileReader();
                     reader.onload = (e) => resolve(e.target.result);
                     reader.onerror = () => resolve(null);
-                    reader.readAsText(file);
+                    reader.readAsText(file, 'UTF-8');
                 });
-                if (content && content.trim()) {
-                    const fileName = file.name.replace(/\.[^/.]+$/, '');
-                    configsFound.push({ name: fileName, content: content });
+                if (isLikelyTextConfig(content, lowerName)) {
+                    const cleanName = (file.name || 'config').replace(/\.[^/.]+$/, '');
+                    configsFound.push({ name: cleanName, content: content.replace(/^\uFEFF/, '') });
                 }
             } catch (err) {
                 console.error('File read error:', err);
@@ -1834,7 +2055,7 @@ async function handleFiles(files) {
     if (fileInput) fileInput.value = '';
 
     if (!configsFound.length) {
-        showNotification('No valid .conf, .ovpn, .txt, or .json files found in upload', 'error');
+        showNotification('No valid .conf, .ovpn, .txt, or .json configurations found in upload', 'error');
         return;
     }
 
@@ -3737,6 +3958,28 @@ function extractJsonProxies(node, fallbackName = '') {
         }
         return out;
     }
+    if (Array.isArray(node.containers)) {
+        const hostName = node.description || node.hostName || fallbackName;
+        for (const c of node.containers) {
+            if (!c || typeof c !== 'object') continue;
+            const cfgCarrier = c.awg || c.wireguard || c.xray || c.openvpn;
+            const rawLast = cfgCarrier && typeof cfgCarrier.last_config === 'string' ? cfgCarrier.last_config : '';
+            if (rawLast) {
+                try {
+                    const inner = JSON.parse(rawLast);
+                    if (typeof inner.config === 'string' && inner.config.trim()) {
+                        const tagged = inner.config.trim().startsWith('#') ? inner.config : `# ${hostName || c.container || 'Amnezia'}\n${inner.config}`;
+                        out.push(...parseUniversalConfigs(tagged));
+                    } else {
+                        out.push(...extractJsonProxies(inner, hostName));
+                    }
+                } catch (e) {
+                    if (/\[interface\]/i.test(rawLast)) out.push(...parseUniversalConfigs(rawLast));
+                }
+            }
+        }
+        if (out.length) return out;
+    }
     if (Array.isArray(node.outbounds)) {
         const itemName = node.remarks || node.name || fallbackName;
         for (const ob of node.outbounds) {
@@ -3805,9 +4048,14 @@ function parseUniversalConfigs(rawText) {
         wgConfigs.forEach((cfg, idx) => {
             const peer = cfg.peers[0] || {};
             const endpoint = peer.endpoint || '127.0.0.1:51820';
-            const [server, port] = endpoint.split(':');
-            let clientIp = (cfg.interface.address || '10.0.0.2').split(',').map(s => s.trim()).find(s => !s.includes(':')) || '10.0.0.2';
+            const lastColon = endpoint.lastIndexOf(':');
+            const server = lastColon > 0 ? endpoint.slice(0, lastColon).replace(/^\[|\]$/g, '') : endpoint.replace(/^\[|\]$/g, '');
+            const port = lastColon > 0 ? endpoint.slice(lastColon + 1) : '51820';
+            const addrParts = (cfg.interface.address || '10.0.0.2/32').split(',').map(s => s.trim()).filter(Boolean);
+            let clientIp = addrParts.find(s => !s.includes(':')) || '10.0.0.2';
             if (clientIp.includes('/')) clientIp = clientIp.split('/')[0].trim();
+            let clientIpv6 = addrParts.find(s => s.includes(':')) || '';
+            if (clientIpv6.includes('/')) clientIpv6 = clientIpv6.split('/')[0].trim();
             const dnsList = cfg.interface.dns
                 ? cfg.interface.dns.split(',').map(d => d.trim()).filter(Boolean)
                 : ['1.1.1.1', '1.0.0.1'];
@@ -3828,15 +4076,18 @@ function parseUniversalConfigs(rawText) {
                 name: cfg.name || `WireGuard ${server}:${port || 51820}`,
                 originalName: cfg.name || `Config ${idx + 1}`,
                 server: (server || '127.0.0.1').trim(),
-                port: parseInt(port) || 51820,
+                port: parseInt(port, 10) || 51820,
                 ip: clientIp,
+                ipv6: clientIpv6 || undefined,
+                rawAddress: cfg.interface.address || `${clientIp}/32`,
                 privateKey: cfg.interface.privatekey,
                 publicKey: peer.publickey,
                 presharedKey: peer.presharedkey || null,
+                persistentKeepalive: peer.persistentkeepalive || undefined,
                 reserved: parsedReserved,
                 allowedIps,
                 dns: dnsList,
-                mtu: cfg.interface.mtu ? parseInt(cfg.interface.mtu) : 1420,
+                mtu: cfg.interface.mtu ? parseInt(cfg.interface.mtu, 10) : 1420,
                 amneziaOptions: cfg.interface.amneziaOptions || {},
                 originalCfg: cfg
             });
@@ -3903,7 +4154,7 @@ function parseUniversalConfigs(rawText) {
 function serializeProxyToClash(p) {
     if (p.type === 'wireguard') {
         const amnezia = p.amneziaOptions || {};
-        const isAwg = amnezia.jc !== undefined || amnezia.jmin !== undefined || amnezia.jmax !== undefined || amnezia.s1 !== undefined || amnezia.h1 !== undefined || amnezia.i1 !== undefined;
+        const isAwg = Object.values(amnezia).some(v => v !== undefined && v !== '');
 
         const allowedList = (Array.isArray(p.allowedIps) && p.allowedIps.length ? p.allowedIps : ['0.0.0.0/0'])
             .map(ip => `'${String(ip).replace(/'/g, '')}'`)
@@ -3913,7 +4164,9 @@ function serializeProxyToClash(p) {
     type: wireguard
     server: ${p.server}
     port: ${p.port}
-    ip: ${p.ip}
+    ip: ${p.ip}`;
+        if (p.ipv6) res += `\n    ipv6: ${p.ipv6}`;
+        res += `
     private-key: "${p.privateKey}"
     public-key: "${p.publicKey}"
     allowed-ips: [${allowedList}]
@@ -5583,12 +5836,13 @@ function buildSingleAwgConf(proxy) {
     let conf = `# ${proxy.name}\n`;
     conf += `[Interface]\n`;
     conf += `PrivateKey = ${proxy.privateKey}\n`;
-    conf += `Address = ${proxy.ip}/32\n`;
+    conf += `Address = ${proxy.rawAddress || (proxy.ip + '/32')}\n`;
     conf += `DNS = ${resolveWgIpv4Dns(proxy)}\n`;
     conf += `MTU = ${proxy.mtu}\n`;
 
     if (proxy.amneziaOptions) {
         for (const [k, v] of Object.entries(proxy.amneziaOptions)) {
+            if (v === undefined || v === '') continue;
             const displayKey = AWG_PARAM_DISPLAY[k.toLowerCase()] || (k.charAt(0).toUpperCase() + k.slice(1));
             conf += `${displayKey} = ${v}\n`;
         }
@@ -5598,7 +5852,8 @@ function buildSingleAwgConf(proxy) {
     conf += `PublicKey = ${proxy.publicKey}\n`;
     if (proxy.presharedKey) conf += `PresharedKey = ${proxy.presharedKey}\n`;
     conf += `AllowedIPs = ${proxy.allowedIps.join(', ')}\n`;
-    conf += `Endpoint = ${proxy.server}:${proxy.port}\n`;
+    conf += `Endpoint = ${proxy.server.includes(':') ? `[${proxy.server}]` : proxy.server}:${proxy.port}\n`;
+    if (proxy.persistentKeepalive) conf += `PersistentKeepalive = ${proxy.persistentKeepalive}\n`;
 
     return conf;
 }
@@ -5607,15 +5862,17 @@ function buildSingleWiresockConf(proxy) {
     let conf = `# ${proxy.name}\n`;
     conf += `[Interface]\n`;
     conf += `PrivateKey = ${proxy.privateKey}\n`;
-    conf += `Address = ${proxy.ip}/32\n`;
+    conf += `Address = ${proxy.rawAddress || (proxy.ip + '/32')}\n`;
     conf += `DNS = ${resolveWgIpv4Dns(proxy)}\n`;
     conf += `MTU = ${proxy.mtu}\n`;
     conf += `Jc = 3\nJmin = 1\nJmax = 3\n`;
 
     conf += `\n[Peer]\n`;
     conf += `PublicKey = ${proxy.publicKey}\n`;
+    if (proxy.presharedKey) conf += `PresharedKey = ${proxy.presharedKey}\n`;
     conf += `AllowedIPs = ${proxy.allowedIps.join(', ')}\n`;
-    conf += `Endpoint = ${proxy.server}:${proxy.port}\n`;
+    conf += `Endpoint = ${proxy.server.includes(':') ? `[${proxy.server}]` : proxy.server}:${proxy.port}\n`;
+    if (proxy.persistentKeepalive) conf += `PersistentKeepalive = ${proxy.persistentKeepalive}\n`;
 
     return conf;
 }
@@ -5671,12 +5928,20 @@ async function downloadZIP(proxies, contentFn, format) {
 
     const zip = new JSZip();
     const ext = format === 'clash' ? 'yaml' : 'conf';
+    const usedZipNames = new Set();
 
     proxies.forEach((proxy, idx) => {
         try {
             const content = contentFn(proxy, idx);
-            const fileName = `${sanitizeFileName(proxy.name)}.${ext}`;
-            zip.file(fileName, content);
+            let base = sanitizeFileName(proxy.name).replace(/^_+|_+$/g, '') || `config_${idx + 1}`;
+            let candidate = `${base}.${ext}`;
+            let n = 2;
+            while (usedZipNames.has(candidate.toLowerCase())) {
+                candidate = `${base}_${n}.${ext}`;
+                n++;
+            }
+            usedZipNames.add(candidate.toLowerCase());
+            zip.file(candidate, content);
         } catch (err) {
             console.error('ZIP add error:', err);
         }

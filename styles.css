@@ -96,6 +96,26 @@
     --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.15);
 }
 
+html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    touch-action: manipulation;
+    overscroll-behavior-y: contain;
+}
+
+button,
+label,
+select,
+summary,
+a,
+[role="button"],
+.modern-radio,
+.modern-checkbox,
+.config-tab-btn,
+.wg-seg-btn {
+    touch-action: manipulation;
+}
+
 body {
     background-color: var(--background);
     background-image:
@@ -126,7 +146,7 @@ body.lang-fa  { font-family: "Lalezar", sans-serif; }
 .wrapper {
     max-width: 1160px;
     margin: 0 auto;
-    padding: 2.5rem 2rem 2rem;
+    padding: calc(2.5rem + env(safe-area-inset-top)) calc(2rem + env(safe-area-inset-right)) calc(2rem + env(safe-area-inset-bottom)) calc(2rem + env(safe-area-inset-left));
 }
 
 .header {
@@ -170,10 +190,23 @@ body.lang-fa  { font-family: "Lalezar", sans-serif; }
     font-weight: 400;
 }
 
-.theme-toggle-btn {
+.header-actions-bar {
     position: absolute;
     top: 0;
     left: 0;
+    right: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    pointer-events: none;
+}
+
+.header-actions-bar > * {
+    pointer-events: auto;
+}
+
+.theme-toggle-btn {
+    position: static;
     width: 42px;
     height: 42px;
     border-radius: var(--radius-md);
@@ -1020,7 +1053,27 @@ input[type="checkbox"]:checked + .checkmark::after {
     vertical-align: middle;
 }
 
-.config-tabs-body {
+.config-tabs-html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    touch-action: manipulation;
+    overscroll-behavior-y: contain;
+}
+
+button,
+label,
+select,
+summary,
+a,
+[role="button"],
+.modern-radio,
+.modern-checkbox,
+.config-tab-btn,
+.wg-seg-btn {
+    touch-action: manipulation;
+}
+
+body {
     position: relative;
 }
 
@@ -1352,7 +1405,17 @@ input[type="checkbox"]:checked + .checkmark::after {
 }
 
 .hidden,
-.hidden-input,
+.hidden-input {
+    position: fixed;
+    top: -9999px;
+    left: -9999px;
+    width: 1px;
+    height: 1px;
+    opacity: 0.001;
+    overflow: hidden;
+    pointer-events: none;
+}
+
 .radio {
     display: none;
 }
@@ -1605,13 +1668,50 @@ input[type="checkbox"]:checked + .checkmark::after {
 
 @media (max-width: 768px) {
     .wrapper {
-        padding: 1.25rem 1rem;
+        padding: calc(1rem + env(safe-area-inset-top)) calc(0.85rem + env(safe-area-inset-right)) calc(1.5rem + env(safe-area-inset-bottom)) calc(0.85rem + env(safe-area-inset-left));
     }
 
     .container-columns {
         display: flex;
-        flex-direction: column-reverse;
-        gap: 1.25rem;
+        flex-direction: column;
+        gap: 1.15rem;
+    }
+
+    /* Prevent iOS Safari / Android Chrome auto-zoom on input focus (>= 16px) */
+    input[type="text"],
+    input[type="number"],
+    input[type="password"],
+    input[type="url"],
+    input[type="search"],
+    textarea,
+    select,
+    .textarea1,
+    .i1-textarea,
+    .modern-input,
+    .jc,
+    .param-input,
+    .modern-select,
+    .bypass-input,
+    .ovpn-field-input,
+    .config-tab-pane textarea {
+        font-size: 16px !important;
+    }
+
+    .custom-file-upload {
+        min-height: 52px;
+        padding: 0.9rem 1rem;
+    }
+
+    .convert-btn,
+    .download-btn,
+    .wg-seg-btn,
+    .config-tab-btn,
+    .dpi-accordion-header {
+        min-height: 44px;
+    }
+
+    .textarea1 {
+        height: 220px;
     }
 
     .infobtn {
@@ -1619,16 +1719,35 @@ input[type="checkbox"]:checked + .checkmark::after {
     }
 
     .main-title {
-        font-size: 1.9rem;
+        font-size: 1.75rem;
+        line-height: 1.2;
     }
 
     .subtitle {
-        font-size: 0.95rem;
+        font-size: 0.88rem;
+        padding: 0 0.25rem;
     }
 
     .container,
     .container2 {
-        padding: 1.25rem;
+        padding: 1rem;
+        min-width: 0;
+        width: 100%;
+    }
+
+    .config-tabs-header {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        flex-wrap: nowrap;
+        scrollbar-width: none;
+    }
+
+    .config-tabs-header::-webkit-scrollbar {
+        display: none;
+    }
+
+    .config-tab-btn {
+        flex-shrink: 0;
     }
 
     .button-container {
@@ -1654,11 +1773,19 @@ input[type="checkbox"]:checked + .checkmark::after {
     }
 
     .modern-select {
-        text-align: center;
+        text-align: left;
     }
 
     .header {
-        padding-bottom: 0.5rem;
+        padding-bottom: 0.25rem;
+        margin-bottom: 1.5rem;
+    }
+
+    .header-actions-bar {
+        position: static;
+        justify-content: center;
+        gap: 0.65rem;
+        margin-top: 0.85rem;
     }
 
     .custom-dropdown {
@@ -1669,12 +1796,17 @@ input[type="checkbox"]:checked + .checkmark::after {
 
     .theme-toggle-btn {
         position: static;
-        margin: 0.75rem auto 0;
-        display: block;
+        margin: 0;
+        display: inline-flex;
     }
 
     .config-tabs-actions {
         flex-direction: column;
+    }
+
+    .amnezia-loaded-banner {
+        flex-direction: column;
+        align-items: stretch;
     }
 }
 
@@ -1983,7 +2115,27 @@ input[type="radio"]:checked + .radio-fakeradio::after {
     user-select: none;
 }
 
-.awg-sub-body {
+.awg-sub-html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    touch-action: manipulation;
+    overscroll-behavior-y: contain;
+}
+
+button,
+label,
+select,
+summary,
+a,
+[role="button"],
+.modern-radio,
+.modern-checkbox,
+.config-tab-btn,
+.wg-seg-btn {
+    touch-action: manipulation;
+}
+
+body {
     margin-top: 0.55rem;
 }
 
@@ -2237,14 +2389,54 @@ input[type="radio"]:checked + .radio-fakeradio::after {
     color: var(--primary);
 }
 
-.dpi-accordion-body {
+.dpi-accordion-html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    touch-action: manipulation;
+    overscroll-behavior-y: contain;
+}
+
+button,
+label,
+select,
+summary,
+a,
+[role="button"],
+.modern-radio,
+.modern-checkbox,
+.config-tab-btn,
+.wg-seg-btn {
+    touch-action: manipulation;
+}
+
+body {
     display: grid;
     grid-template-rows: 0fr;
     opacity: 0;
     transition: grid-template-rows 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.28s ease;
 }
 
-.dpi-accordion.open .dpi-accordion-body {
+.dpi-accordion.open .dpi-accordion-html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    touch-action: manipulation;
+    overscroll-behavior-y: contain;
+}
+
+button,
+label,
+select,
+summary,
+a,
+[role="button"],
+.modern-radio,
+.modern-checkbox,
+.config-tab-btn,
+.wg-seg-btn {
+    touch-action: manipulation;
+}
+
+body {
     grid-template-rows: 1fr;
     opacity: 1;
     margin-top: 0.65rem;
@@ -3025,4 +3217,70 @@ label:has(.format-disabled) {
 .ovpn-chip-remove:hover {
     color: #f87171;
     background: rgba(248, 113, 113, 0.18);
+}
+
+/* Amnezia Loaded-from-Config Banner */
+.amnezia-loaded-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    padding: 0.55rem 0.75rem;
+    margin-bottom: 0.75rem;
+    border-radius: var(--radius-sm);
+    background: rgba(83, 234, 253, 0.1);
+    border: 1px solid rgba(83, 234, 253, 0.35);
+    font-size: 0.76rem;
+}
+
+.amnezia-loaded-text {
+    color: var(--primary);
+    font-weight: 600;
+    line-height: 1.35;
+    word-break: break-word;
+}
+
+.amnezia-edit-btn {
+    width: auto !important;
+    margin: 0 !important;
+    padding: 0.32rem 0.65rem !important;
+    font-size: 0.72rem !important;
+    border-radius: var(--radius-sm) !important;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+/* PWA Install Button */
+.pwa-install-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.42rem;
+    height: 42px;
+    padding: 0 0.85rem;
+    border-radius: var(--radius-md);
+    background: rgba(83, 234, 253, 0.14);
+    border: 1px solid rgba(83, 234, 253, 0.45);
+    color: var(--primary);
+    font-family: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+    box-shadow: var(--shadow-sm);
+}
+
+.pwa-install-btn:hover {
+    background: rgba(83, 234, 253, 0.24);
+    box-shadow: 0 4px 14px rgba(83, 234, 253, 0.25);
+    transform: translateY(-1px);
+}
+
+.pwa-install-btn.hidden {
+    display: none;
+}
+
+[data-theme="light"] .pwa-install-btn {
+    background: rgba(2, 132, 199, 0.12);
+    border-color: rgba(2, 132, 199, 0.38);
+    color: var(--primary);
 }

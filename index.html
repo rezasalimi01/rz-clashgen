@@ -2,10 +2,52 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Universal Proxy Converter | Clash Meta (Mihomo Core)</title>
-    <meta name="description" content="Convert WireGuard, AmneziaWG, OpenVPN, and V2Ray links (VLESS, VMess, Trojan, Shadowsocks, Hysteria2) to Clash Meta (Mihomo) with DPI circumvention.">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Universal Proxy Converter | Clash Meta (Mihomo Core) &amp; AmneziaWG</title>
+    <meta name="description" content="Free offline-capable converter for WireGuard, AmneziaWG (1.0/1.5/v3), OpenVPN (.ovpn), and V2Ray/Xray links (VLESS XHTTP/Reality, VMess, Trojan, Shadowsocks, Hysteria2, TUIC) to Clash Meta (Mihomo) with Iran routing and DPI circumvention.">
+    <meta name="keywords" content="Clash Meta, Mihomo Core, WireGuard to Clash, AmneziaWG converter, AmneziaWG 1.5, OpenVPN to Clash, ovpn converter, VLESS XHTTP Reality, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, Iran Routing, DPI Circumvention, Proxy Converter">
+    <meta name="author" content="RZ Clash Generator">
+    <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large">
+    <meta name="theme-color" content="#090e15" media="(prefers-color-scheme: dark)">
+    <meta name="theme-color" content="#f3f4f8" media="(prefers-color-scheme: light)">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Proxy Converter">
+
+    <!-- Open Graph / Social SEO -->
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Universal Proxy Converter">
+    <meta property="og:title" content="Universal Proxy Converter | Clash Meta (Mihomo Core) &amp; AmneziaWG">
+    <meta property="og:description" content="Convert WireGuard, AmneziaWG, OpenVPN (.ovpn), and V2Ray links to Clash Meta (Mihomo) or editable AmneziaWG configs directly in your browser.">
+    <meta property="og:image" content="assets/icon-512.png">
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="Universal Proxy Converter | Clash Meta &amp; AmneziaWG">
+    <meta name="twitter:description" content="Offline-ready WireGuard, AmneziaWG, OpenVPN, and V2Ray to Clash Meta converter with Iran routing and anti-DPI obfuscation.">
+    <meta name="twitter:image" content="assets/icon-512.png">
+
+    <!-- PWA Manifest & Icons -->
+    <link rel="manifest" href="manifest.webmanifest">
     <link rel="icon" href="assets/wg.svg" type="image/svg+xml">
+    <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png">
+
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "name": "Universal Proxy Converter",
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "All",
+      "browserRequirements": "Requires JavaScript",
+      "description": "Convert WireGuard, AmneziaWG, OpenVPN (.ovpn), and V2Ray/Xray links to Clash Meta (Mihomo Core) or editable AmneziaWG configurations offline in your browser.",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      }
+    }
+    </script>
     
     <!-- Fonts matching fevid_ref -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -28,10 +70,20 @@
         <h1 class="main-title">Universal Proxy Converter</h1>
         <p class="subtitle">Convert WireGuard, AmneziaWG, OpenVPN (.ovpn) & V2Ray (VLESS, VMess, Trojan, SS, Hy2) to Clash (Mihomo Core)</p>
 
-        <button type="button" id="themeToggleBtn" class="theme-toggle-btn" aria-label="Toggle theme" title="Toggle dark/light theme">
-            <span class="theme-icon-dark">🌙</span>
-            <span class="theme-icon-light">☀️</span>
-        </button>
+        <div class="header-actions-bar">
+            <button type="button" id="themeToggleBtn" class="theme-toggle-btn" aria-label="Toggle theme" title="Toggle dark/light theme">
+                <span class="theme-icon-dark">🌙</span>
+                <span class="theme-icon-light">☀️</span>
+            </button>
+            <button type="button" id="pwaInstallBtn" class="pwa-install-btn hidden" aria-label="Install App" title="Install as App (PWA)">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                    <polyline points="7 10 12 15 17 10"/>
+                    <line x1="12" y1="15" x2="12" y2="3"/>
+                </svg>
+                <span>Install App</span>
+            </button>
+        </div>
     </div>
 
     <!-- 2-Column Main Layout -->
@@ -46,7 +98,7 @@
                 </span>
                 <span class="upload-text" id="uploadText">Select files or drop .conf / .ovpn / .json / .zip here</span>
             </label>
-            <input type="file" id="wgFiles" accept=".conf,.ovpn,.txt,.json,.zip" multiple class="hidden-input">
+            <input type="file" id="wgFiles" multiple class="hidden-input">
 
             <textarea id="confInput" class="textarea1" placeholder="Paste WireGuard (.conf), OpenVPN (.ovpn), or V2Ray links (vless://, vmess://, trojan://, ss://, hy2://)..." spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
 
@@ -414,6 +466,11 @@
                 <div class="settings-card" id="junkPacketSettingsCard">
                     <div class="settings-group-title">Junk Packet &amp; AmneziaWG Profile</div>
 
+                    <div id="amneziaLoadedBanner" class="amnezia-loaded-banner hidden">
+                        <span id="amneziaLoadedSummary" class="amnezia-loaded-text">Loaded AmneziaWG parameters from config</span>
+                        <button type="button" id="editLoadedAmneziaBtn" class="modern-secondary-btn amnezia-edit-btn">Edit Loaded</button>
+                    </div>
+
                     <label class="modern-checkbox" id="amnezia15-toggle-label">
                         <div class="checkbox">
                             <input type="checkbox" id="enableAmnezia15" class="hidden" checked/>
@@ -545,6 +602,9 @@
                         <div class="junk-actions-row">
                             <button class="randombtn modern-secondary-btn" id="randomJunkBtn" type="button">
                                 <span>Generate Random</span>
+                            </button>
+                            <button class="modern-secondary-btn hidden" id="loadFromConfigJunkBtn" type="button" title="Reload values from uploaded AmneziaWG config">
+                                <span>From Config</span>
                             </button>
                             <button class="modern-secondary-btn" id="resetJunkBtn" type="button" title="Reset to defaults">
                                 <span>Reset Defaults</span>
